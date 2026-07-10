@@ -16,27 +16,35 @@ class ScreenshotTextApp:
         self.root.minsize(750, 550)
         
         self.cfg = {"fg": "#000000", "bg": "#ffffff", "tag_id": 0}
+        self.sel_range = None
         self.crea_ui()
 
     def crea_ui(self):
-        # 1. BARRA STRUMENTI SUPERIORE
-        tb = tk.Frame(self.root, bg="#f0f0f0")
-        tb.pack(side=tk.TOP, fill=tk.X, padx=5, pady=5)
+        # 1. BARRA SELEZIONE FONT
+        fb = tk.Frame(self.root, bg="#f0f0f0")
+        fb.pack(side=tk.TOP, fill=tk.X, padx=5, pady=(5, 0))
 
         font_disponibili = sorted(list(set(tkfont.families())))
-        self.f_combo = ttk.Combobox(tb, values=font_disponibili, width=22)
+        self.f_combo = ttk.Combobox(fb, values=font_disponibili, width=22)
         self.f_combo.set("Arial")
         self.f_combo.pack(side=tk.LEFT, padx=2)
-        self.f_combo.bind("<<ComboboxSelected>>", lambda _: self.appl_st("font"))
+        self.f_combo.bind("<<ComboboxSelected>>", lambda _: self._on_font_change())
+
+        self.font_preview = tk.Label(fb, text="Aa. testo", font=("Arial", 18), bg="#f0f0f0", fg="#000000")
+        self.font_preview.pack(side=tk.LEFT, padx=(2, 10))
 
         self.s_var = tk.StringVar(value="24")
-        tk.OptionMenu(tb, self.s_var, "14", "18", "24", "32", "48", "64", command=lambda _: self.appl_st("font")).pack(side=tk.LEFT, padx=2)
+        tk.OptionMenu(fb, self.s_var, "14", "18", "24", "32", "48", "64", command=lambda _: self._on_font_change()).pack(side=tk.LEFT, padx=2)
 
-        for e in ["bold", "italic", "underline"]:
-            tk.Button(tb, text=e.upper(), width=3, command=lambda x=e: self.appl_st(x)).pack(side=tk.LEFT, padx=2)
+        # 2. BARRA SELEZIONE EFFETTI
+        eb = tk.Frame(self.root, bg="#f0f0f0")
+        eb.pack(side=tk.TOP, fill=tk.X, padx=5, pady=(0, 2))
 
-        tk.Button(tb, text="Colore Testo", command=self.col_fg).pack(side=tk.LEFT, padx=2)
-        tk.Button(tb, text="Evidenzia", command=self.col_txt_bg).pack(side=tk.LEFT, padx=2)
+        for e in ["bold", "italic", "underline", "strikethrough"]:
+            tk.Button(eb, text=e.upper(), width=4, command=lambda x=e: self.appl_st(x)).pack(side=tk.LEFT, padx=2)
+
+        tk.Button(eb, text="Colore Testo", command=self.col_fg).pack(side=tk.LEFT, padx=2)
+        tk.Button(eb, text="Evidenzia", command=self.col_txt_bg).pack(side=tk.LEFT, padx=2)
 
         # 2. BARRA SETTAGGI IMPAGINAZIONE & PADDING
         sb = tk.Frame(self.root, bg="#f0f0f0")
@@ -73,6 +81,8 @@ class ScreenshotTextApp:
         
         self.txt = tk.Text(self.tf, wrap=tk.WORD, font=("Arial", 24), bg="#ffffff", fg="#000000", spacing1=5, spacing3=5, undo=True, bd=0, highlightthickness=0)
         self.txt.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        self.txt.bind("<ButtonRelease-1>", self._salvaSelezione)
+        self.txt.bind("<KeyRelease>", self._salvaSelezione)
         
         sb_y = tk.Scrollbar(self.tf, command=self.txt.yview)
         sb_y.pack(side=tk.RIGHT, fill=tk.Y)
@@ -103,6 +113,18 @@ class ScreenshotTextApp:
             self.txt.config(bg=c[1])
             self.tf.config(bg=c[1])
 
+    def _salvaSelezione(self, event=None):
+        try:
+            self.sel_range = (self.txt.index(tk.SEL_FIRST), self.txt.index(tk.SEL_LAST))
+        except tk.TclError:
+            self.sel_range = None
+
+    def _on_font_change(self):
+        f = self.f_combo.get()
+        s = int(self.s_var.get())
+        self.font_preview.config(font=(f, s))
+        self.appl_st("font")
+
     def agg_padding(self):
         px = int(self.pad_x_var.get())
         py = int(self.pad_y_var.get())
@@ -115,8 +137,9 @@ class ScreenshotTextApp:
         self.txt.tag_add("layout_g", "1.0", tk.END)
 
     def appl_st(self, eff=None):
-        try: init, end = self.txt.index(tk.SEL_FIRST), self.txt.index(tk.SEL_LAST)
-        except tk.TclError: return
+        if not self.sel_range:
+            return
+        init, end = self.sel_range
         self.cfg["tag_id"] += 1
         tn = f"st_{self.cfg['tag_id']}"
         f, s = self.f_combo.get(), int(self.s_var.get())
@@ -129,6 +152,8 @@ class ScreenshotTextApp:
             self.txt.tag_configure(tn, font=(f, s, eff))
         elif eff == "underline": 
             self.txt.tag_configure(tn, underline=True)
+        elif eff == "strikethrough": 
+            self.txt.tag_configure(tn, overstrike=True)
         elif eff == "font": 
             self.txt.tag_configure(tn, font=(f, s, "normal"))
             
