@@ -34,7 +34,14 @@ class ScreenshotTextApp:
         self.font_preview.pack(side=tk.LEFT, padx=(2, 10))
 
         self.s_var = tk.StringVar(value="24")
-        tk.OptionMenu(fb, self.s_var, "14", "18", "24", "32", "48", "64", command=lambda _: self._on_font_change()).pack(side=tk.LEFT, padx=2)
+        fr_dim = tk.Frame(fb, bg="#f0f0f0")
+        fr_dim.pack(side=tk.LEFT, padx=2)
+        tk.Button(fr_dim, text="-", width=2, command=self._dim_meno).pack(side=tk.LEFT)
+        self.dim_combo = ttk.Combobox(fr_dim, values=[str(i) for i in range(10, 81, 10)], textvariable=self.s_var, width=4)
+        self.dim_combo.pack(side=tk.LEFT)
+        self.dim_combo.bind("<<ComboboxSelected>>", lambda _: self._on_font_change())
+        self.dim_combo.bind("<FocusOut>", lambda _: self._on_font_change())
+        tk.Button(fr_dim, text="+", width=2, command=self._dim_piu).pack(side=tk.LEFT)
 
         # 2. BARRA SELEZIONE EFFETTI
         eb = tk.Frame(self.root, bg="#f0f0f0")
@@ -119,10 +126,29 @@ class ScreenshotTextApp:
         except tk.TclError:
             self.sel_range = None
 
+    def _dim_meno(self):
+        try:
+            v = max(1, int(self.s_var.get()) - 1)
+        except ValueError:
+            v = 1
+        self.s_var.set(str(v))
+        self._on_font_change()
+
+    def _dim_piu(self):
+        try:
+            v = min(200, int(self.s_var.get()) + 1)
+        except ValueError:
+            v = 200
+        self.s_var.set(str(v))
+        self._on_font_change()
+
     def _on_font_change(self):
         f = self.f_combo.get()
-        s = int(self.s_var.get())
-        self.font_preview.config(font=(f, s))
+        try:
+            s = int(self.s_var.get())
+        except ValueError:
+            return
+        self.font_preview.config(font=(f, 18))
         self.appl_st("font")
 
     def agg_padding(self):
