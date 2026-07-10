@@ -70,6 +70,15 @@ class ScreenshotTextApp:
         self.pad_y_var = tk.StringVar(value="20")
         self._crea_controllo(sb, "Pad Alto/Basso:", self.pad_y_var, ["0", "10", "20", "40", "60"], self.agg_padding, 0, 200)
 
+        # 2b. BARRA SPAZIATURA
+        spb = tk.Frame(self.root, bg="#f0f0f0")
+        spb.pack(side=tk.TOP, fill=tk.X, padx=5, pady=(0, 2))
+
+        self.sp_var = tk.StringVar(value="0")
+        self._crea_controllo(spb, "Spaziatura:", self.sp_var, ["0", "0.2", "0.4", "0.6", "0.8", "1.0"], self._applica_spaziatura, 0, 20, 0.2)
+        tk.Button(spb, text="Applica", command=self._applica_spaziatura).pack(side=tk.LEFT, padx=(2, 0))
+        tk.Button(spb, text="Rimuovi", command=self._rimuovi_spaziatura).pack(side=tk.LEFT, padx=2)
+
         # 3. BARRA INFERIORE SALVATAGGIO
         bb = tk.Frame(self.root, bd=1, relief=tk.GROOVE)
         bb.pack(side=tk.BOTTOM, fill=tk.X, padx=5, pady=5)
@@ -119,33 +128,100 @@ class ScreenshotTextApp:
             self.txt.config(bg=c[1])
             self.tf.config(bg=c[1])
 
-    def _crea_controllo(self, parent, label_text, var, values, on_change, vmin, vmax):
+    def _crea_controllo(self, parent, label_text, var, values, on_change, vmin, vmax, step=1):
         tk.Label(parent, text=label_text, bg="#f0f0f0").pack(side=tk.LEFT, padx=2)
         fr = tk.Frame(parent, bg="#f0f0f0")
         fr.pack(side=tk.LEFT, padx=2)
-        tk.Button(fr, text="-", width=2, command=lambda: self._val_meno(var, on_change, vmin)).pack(side=tk.LEFT)
+        tk.Button(fr, text="-", width=2, command=lambda: self._val_meno(var, on_change, vmin, step)).pack(side=tk.LEFT)
         combo = ttk.Combobox(fr, values=values, textvariable=var, width=4)
         combo.pack(side=tk.LEFT)
         combo.bind("<<ComboboxSelected>>", lambda _: on_change())
         combo.bind("<FocusOut>", lambda _: on_change())
         combo.bind("<Return>", lambda _: on_change())
-        tk.Button(fr, text="+", width=2, command=lambda: self._val_piu(var, on_change, vmax)).pack(side=tk.LEFT)
+        tk.Button(fr, text="+", width=2, command=lambda: self._val_piu(var, on_change, vmax, step)).pack(side=tk.LEFT)
 
-    def _val_meno(self, var, on_change, vmin):
+    def _fmt_val(self, v):
+        return str(int(v)) if v == int(v) else str(round(v, 2))
+
+    def _val_meno(self, var, on_change, vmin, step=1):
         try:
-            v = max(vmin, int(var.get()) - 1)
+            v = max(vmin, round(float(var.get()) - step, 2))
         except ValueError:
             v = vmin
-        var.set(str(v))
+        var.set(self._fmt_val(v))
         on_change()
 
-    def _val_piu(self, var, on_change, vmax):
+    def _val_piu(self, var, on_change, vmax, step=1):
         try:
-            v = min(vmax, int(var.get()) + 1)
+            v = min(vmax, round(float(var.get()) + step, 2))
         except ValueError:
             v = vmax
-        var.set(str(v))
+        var.set(self._fmt_val(v))
         on_change()
+
+    HAIR_SPACE = "\u200a"
+
+    def _ha_selezione(self):
+        try:
+            self.txt.index(tk.SEL_FIRST)
+            self.txt.index(tk.SEL_LAST)
+            return True
+        except tk.TclError:
+            self.sel_range = None
+            return False
+
+    def _testo_con_tag(self, init, end):
+        chars = []
+        pos = init
+        while self.txt.compare(pos, "<", end):
+            char = self.txt.get(pos)
+            tags = self.txt.tag_names(pos)
+            chars.append((char, tags))
+            pos = self.txt.index(f"{pos}+1c")
+        return chars
+
+    def _inserisci_con_tag(self, pos, chars):
+        for char, tags in chars:
+            self.txt.insert(pos, char, tags)
+            pos = self.txt.index(f"{pos}+1c")
+        return pos
+
+    def _applica_spaziatura(self):
+        if not self._ha_selezione():
+            return
+        init = self.txt.index(tk.SEL_FIRST)
+        end = self.txt.index(tk.SEL_LAST)
+        try:
+            n = float(self.sp_var.get())
+        except ValueError:
+            return
+        n_char = max(0, round(n * 5))
+        if n_char <= 0:
+            return
+        chars = self._testo_con_tag(init, end)
+        chars = [(c, t) for c, t in chars if c != self.HAIR_SPACE]
+        separatore = [(self.HAIR_SPACE, ())] * n_char
+        risultato = []
+        for i, (char, tags) in enumerate(chars):
+            if i > 0 and n_char > 0:
+                risultato.extend(separatore)
+            risultato.append((char, tags))
+        self.txt.delete(init, end)
+        fine = self._inserisci_con_tag(init, risultato)
+        self.txt.tag_add(tk.SEL, init, fine)
+
+    def _rimuovi_spaziatura(self):
+        if not self._ha_selezione():
+            return
+        init = self.txt.index(tk.SEL_FIRST)
+        end = self.txt.index(tk.SEL_LAST)
+        chars = self._testo_con_tag(init, end)
+        nuovi = [(c, t) for c, t in chars if c != self.HAIR_SPACE]
+        if len(nuovi) == len(chars):
+            return
+        self.txt.delete(init, end)
+        fine = self._inserisci_con_tag(init, nuovi)
+        self.txt.tag_add(tk.SEL, init, fine)
 
     def _salvaSelezione(self, event=None):
         try:
