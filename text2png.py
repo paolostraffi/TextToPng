@@ -36,12 +36,13 @@ class ScreenshotTextApp:
         self.s_var = tk.StringVar(value="24")
         fr_dim = tk.Frame(fb, bg="#f0f0f0")
         fr_dim.pack(side=tk.LEFT, padx=2)
-        tk.Button(fr_dim, text="-", width=2, command=self._dim_meno).pack(side=tk.LEFT)
+        tk.Button(fr_dim, text="-", width=2, command=lambda: self._val_meno(self.s_var, self._on_font_change, 1)).pack(side=tk.LEFT)
         self.dim_combo = ttk.Combobox(fr_dim, values=[str(i) for i in range(10, 81, 10)], textvariable=self.s_var, width=4)
         self.dim_combo.pack(side=tk.LEFT)
         self.dim_combo.bind("<<ComboboxSelected>>", lambda _: self._on_font_change())
         self.dim_combo.bind("<FocusOut>", lambda _: self._on_font_change())
-        tk.Button(fr_dim, text="+", width=2, command=self._dim_piu).pack(side=tk.LEFT)
+        self.dim_combo.bind("<Return>", lambda _: self._on_font_change())
+        tk.Button(fr_dim, text="+", width=2, command=lambda: self._val_piu(self.s_var, self._on_font_change, 200)).pack(side=tk.LEFT)
 
         # 2. BARRA SELEZIONE EFFETTI
         eb = tk.Frame(self.root, bg="#f0f0f0")
@@ -58,18 +59,16 @@ class ScreenshotTextApp:
         sb.pack(side=tk.TOP, fill=tk.X, padx=5, pady=2)
 
         self.lh_var = tk.StringVar(value="36")
-        tk.OptionMenu(sb, self.lh_var, "24", "36", "48", "72", command=lambda _: self.agg_par()).pack(side=tk.LEFT, padx=2)
+        self._crea_controllo(sb, "Interlinea:", self.lh_var, ["24", "36", "48", "72"], self.agg_par, 1, 200)
 
         self.al_var = tk.StringVar(value="left")
         tk.OptionMenu(sb, self.al_var, "left", "center", "right", "justify", command=lambda _: self.agg_par()).pack(side=tk.LEFT, padx=2)
 
-        tk.Label(sb, text=" Pad Lati:", bg="#f0f0f0").pack(side=tk.LEFT, padx=2)
         self.pad_x_var = tk.StringVar(value="20")
-        tk.OptionMenu(sb, self.pad_x_var, "0", "10", "20", "40", "60", command=lambda _: self.agg_padding()).pack(side=tk.LEFT)
+        self._crea_controllo(sb, "Pad Lati:", self.pad_x_var, ["0", "10", "20", "40", "60"], self.agg_padding, 0, 200)
 
-        tk.Label(sb, text=" Pad Sotto/Sopra:", bg="#f0f0f0").pack(side=tk.LEFT, padx=2)
         self.pad_y_var = tk.StringVar(value="20")
-        tk.OptionMenu(sb, self.pad_y_var, "0", "10", "20", "40", "60", command=lambda _: self.agg_padding()).pack(side=tk.LEFT)
+        self._crea_controllo(sb, "Pad Alto/Basso:", self.pad_y_var, ["0", "10", "20", "40", "60"], self.agg_padding, 0, 200)
 
         # 3. BARRA INFERIORE SALVATAGGIO
         bb = tk.Frame(self.root, bd=1, relief=tk.GROOVE)
@@ -120,27 +119,39 @@ class ScreenshotTextApp:
             self.txt.config(bg=c[1])
             self.tf.config(bg=c[1])
 
+    def _crea_controllo(self, parent, label_text, var, values, on_change, vmin, vmax):
+        tk.Label(parent, text=label_text, bg="#f0f0f0").pack(side=tk.LEFT, padx=2)
+        fr = tk.Frame(parent, bg="#f0f0f0")
+        fr.pack(side=tk.LEFT, padx=2)
+        tk.Button(fr, text="-", width=2, command=lambda: self._val_meno(var, on_change, vmin)).pack(side=tk.LEFT)
+        combo = ttk.Combobox(fr, values=values, textvariable=var, width=4)
+        combo.pack(side=tk.LEFT)
+        combo.bind("<<ComboboxSelected>>", lambda _: on_change())
+        combo.bind("<FocusOut>", lambda _: on_change())
+        combo.bind("<Return>", lambda _: on_change())
+        tk.Button(fr, text="+", width=2, command=lambda: self._val_piu(var, on_change, vmax)).pack(side=tk.LEFT)
+
+    def _val_meno(self, var, on_change, vmin):
+        try:
+            v = max(vmin, int(var.get()) - 1)
+        except ValueError:
+            v = vmin
+        var.set(str(v))
+        on_change()
+
+    def _val_piu(self, var, on_change, vmax):
+        try:
+            v = min(vmax, int(var.get()) + 1)
+        except ValueError:
+            v = vmax
+        var.set(str(v))
+        on_change()
+
     def _salvaSelezione(self, event=None):
         try:
             self.sel_range = (self.txt.index(tk.SEL_FIRST), self.txt.index(tk.SEL_LAST))
         except tk.TclError:
             self.sel_range = None
-
-    def _dim_meno(self):
-        try:
-            v = max(1, int(self.s_var.get()) - 1)
-        except ValueError:
-            v = 1
-        self.s_var.set(str(v))
-        self._on_font_change()
-
-    def _dim_piu(self):
-        try:
-            v = min(200, int(self.s_var.get()) + 1)
-        except ValueError:
-            v = 200
-        self.s_var.set(str(v))
-        self._on_font_change()
 
     def _on_font_change(self):
         f = self.f_combo.get()
