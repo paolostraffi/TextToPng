@@ -1,0 +1,232 @@
+import tkinter as tk
+from tkinter import messagebox, filedialog, colorchooser, font as tkfont, ttk
+from PIL import Image
+import os
+import sys
+import time
+import subprocess
+import numpy as np
+import mss
+
+class ScreenshotTextApp:
+    def __init__(self, root):
+        self.root = root
+        self.root.title("Text to PNG - Dual-Matte Fixed")
+        self.root.geometry("850x650")
+        self.root.minsize(750, 550)
+        
+        self.cfg = {"fg": "#000000", "bg": "#ffffff", "tag_id": 0}
+        self.crea_ui()
+
+    def crea_ui(self):
+        # 1. BARRA STRUMENTI SUPERIORE
+        tb = tk.Frame(self.root, bg="#f0f0f0")
+        tb.pack(side=tk.TOP, fill=tk.X, padx=5, pady=5)
+
+        font_disponibili = sorted(list(set(tkfont.families())))
+        self.f_combo = ttk.Combobox(tb, values=font_disponibili, width=22)
+        self.f_combo.set("Arial")
+        self.f_combo.pack(side=tk.LEFT, padx=2)
+        self.f_combo.bind("<<ComboboxSelected>>", lambda _: self.appl_st("font"))
+
+        self.s_var = tk.StringVar(value="24")
+        tk.OptionMenu(tb, self.s_var, "14", "18", "24", "32", "48", "64", command=lambda _: self.appl_st("font")).pack(side=tk.LEFT, padx=2)
+
+        for e in ["bold", "italic", "underline"]:
+            tk.Button(tb, text=e.upper(), width=3, command=lambda x=e: self.appl_st(x)).pack(side=tk.LEFT, padx=2)
+
+        tk.Button(tb, text="Colore Testo", command=self.col_fg).pack(side=tk.LEFT, padx=2)
+        tk.Button(tb, text="Evidenzia", command=self.col_txt_bg).pack(side=tk.LEFT, padx=2)
+
+        # 2. BARRA SETTAGGI IMPAGINAZIONE & PADDING
+        sb = tk.Frame(self.root, bg="#f0f0f0")
+        sb.pack(side=tk.TOP, fill=tk.X, padx=5, pady=2)
+
+        self.lh_var = tk.StringVar(value="36")
+        tk.OptionMenu(sb, self.lh_var, "24", "36", "48", "72", command=lambda _: self.agg_par()).pack(side=tk.LEFT, padx=2)
+
+        self.al_var = tk.StringVar(value="left")
+        tk.OptionMenu(sb, self.al_var, "left", "center", "right", "justify", command=lambda _: self.agg_par()).pack(side=tk.LEFT, padx=2)
+
+        tk.Label(sb, text=" Pad Lati:", bg="#f0f0f0").pack(side=tk.LEFT, padx=2)
+        self.pad_x_var = tk.StringVar(value="20")
+        tk.OptionMenu(sb, self.pad_x_var, "0", "10", "20", "40", "60", command=lambda _: self.agg_padding()).pack(side=tk.LEFT)
+
+        tk.Label(sb, text=" Pad Sotto/Sopra:", bg="#f0f0f0").pack(side=tk.LEFT, padx=2)
+        self.pad_y_var = tk.StringVar(value="20")
+        tk.OptionMenu(sb, self.pad_y_var, "0", "10", "20", "40", "60", command=lambda _: self.agg_padding()).pack(side=tk.LEFT)
+
+        # 3. BARRA INFERIORE SALVATAGGIO
+        bb = tk.Frame(self.root, bd=1, relief=tk.GROOVE)
+        bb.pack(side=tk.BOTTOM, fill=tk.X, padx=5, pady=5)
+
+        self.bg_type = tk.StringVar(value="trasparente")
+        tk.Radiobutton(bb, text="Trasparente", variable=self.bg_type, value="trasparente").pack(side=tk.LEFT, padx=5)
+        tk.Radiobutton(bb, text="Colore Sfondo:", variable=self.bg_type, value="col").pack(side=tk.LEFT, padx=5)
+        tk.Button(bb, text="Scegli Sfondo", command=self.col_png_bg).pack(side=tk.LEFT, padx=2)
+
+        tk.Button(bb, text="Esporta PNG", bg="#0078D4", fg="white", font=("Arial", 10, "bold"), command=self.esporta_screenshot).pack(side=tk.RIGHT, padx=10, pady=5)
+
+        # 4. CONTENITORE DELL'AREA DI TESTO
+        self.tf = tk.Frame(self.root, bg="#ffffff", bd=1, relief=tk.SOLID)
+        self.tf.pack(side=tk.TOP, fill=tk.BOTH, expand=True, padx=15, pady=5)
+        
+        self.txt = tk.Text(self.tf, wrap=tk.WORD, font=("Arial", 24), bg="#ffffff", fg="#000000", spacing1=5, spacing3=5, undo=True, bd=0, highlightthickness=0)
+        self.txt.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        
+        sb_y = tk.Scrollbar(self.tf, command=self.txt.yview)
+        sb_y.pack(side=tk.RIGHT, fill=tk.Y)
+        self.txt.config(yscrollcommand=sb_y.set)
+        
+        self.txt.insert(tk.END, "Testo definitivo.\nL'algoritmo basato su ImageChops elimina i subpixel colorati in modo stabile.")
+        
+        self.agg_padding()
+        self.agg_par()
+
+    def col_fg(self):
+        c = colorchooser.askcolor(title="Colore del Testo")
+        if c and c[1]: 
+            self.cfg["fg"] = c[1]
+            self.appl_st("color")
+
+    def col_txt_bg(self):
+        c = colorchooser.askcolor(title="Colore Evidenziazione")
+        if c and c[1]: 
+            self.cfg["bg"] = c[1]
+            self.appl_st("highlight")
+
+    def col_png_bg(self):
+        c = colorchooser.askcolor(title="Sfondo del PNG")
+        if c and c[1]: 
+            self.cfg["png_bg"] = c[1]
+            self.bg_type.set("col")
+            self.txt.config(bg=c[1])
+            self.tf.config(bg=c[1])
+
+    def agg_padding(self):
+        px = int(self.pad_x_var.get())
+        py = int(self.pad_y_var.get())
+        self.txt.pack_configure(padx=px, pady=py)
+
+    def agg_par(self):
+        align = self.al_var.get()
+        lh_px = int(self.lh_var.get())
+        self.txt.tag_configure("layout_g", justify=align, spacing2=max(0, lh_px - 30))
+        self.txt.tag_add("layout_g", "1.0", tk.END)
+
+    def appl_st(self, eff=None):
+        try: init, end = self.txt.index(tk.SEL_FIRST), self.txt.index(tk.SEL_LAST)
+        except tk.TclError: return
+        self.cfg["tag_id"] += 1
+        tn = f"st_{self.cfg['tag_id']}"
+        f, s = self.f_combo.get(), int(self.s_var.get())
+        
+        if eff == "color": 
+            self.txt.tag_configure(tn, foreground=self.cfg["fg"])
+        elif eff == "highlight":
+            self.txt.tag_configure(tn, background=self.cfg["bg"])
+        elif eff in ["bold", "italic"]: 
+            self.txt.tag_configure(tn, font=(f, s, eff))
+        elif eff == "underline": 
+            self.txt.tag_configure(tn, underline=True)
+        elif eff == "font": 
+            self.txt.tag_configure(tn, font=(f, s, "normal"))
+            
+        self.txt.tag_add(tn, init, end)
+        self.agg_par()
+
+    def _cattura_area(self, box):
+        with mss.MSS() as sct:
+            monitor = {"left": box[0], "top": box[1], "width": box[2] - box[0], "height": box[3] - box[1]}
+            shot = sct.grab(monitor)
+            arr = np.frombuffer(shot.raw, dtype=np.uint8).reshape(shot.height, shot.width, 4)
+            rgb = arr[:, :, [2, 1, 0]]
+            return Image.fromarray(rgb, "RGB")
+
+    def _apri_file(self, path):
+        try:
+            if sys.platform == "win32":
+                os.startfile(path)
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", path])
+            else:
+                subprocess.Popen(["xdg-open", path])
+        except Exception:
+            messagebox.showwarning("Avviso", f"File salvato in:\n{path}\n\nImpossibile aprirlo automaticamente.")
+
+    def esporta_screenshot(self):
+        try:
+            self.txt.tag_remove(tk.SEL, "1.0", tk.END)
+        except tk.TclError:
+            pass
+
+        self.root.update_idletasks()
+        v_bg_txt = self.txt.cget("bg")
+        v_bg_frm = self.tf.cget("bg")
+        vuole_trans = (self.bg_type.get() == "trasparente")
+
+        margin = 4
+        x = self.tf.winfo_rootx() + margin
+        y = self.tf.winfo_rooty() + margin
+        w_frm = self.tf.winfo_width() - margin * 2
+        h_frm = self.tf.winfo_height() - margin * 2
+        box = (x, y, x + w_frm, y + h_frm)
+
+        try:
+            if vuole_trans:
+                self.root.update_idletasks()
+                time.sleep(0.05)
+                img_raw = self._cattura_area(box)
+
+                arr = np.array(img_raw, dtype=np.float32)
+                m = 5
+                corners = np.concatenate([
+                    arr[:m, :m].reshape(-1, 3),
+                    arr[:m, -m:].reshape(-1, 3),
+                    arr[-m:, :m].reshape(-1, 3),
+                    arr[-m:, -m:].reshape(-1, 3),
+                ])
+                bg_sample = np.median(corners, axis=0)
+
+                dist = np.sqrt(np.sum((arr - bg_sample) ** 2, axis=2))
+
+                soglia = 15
+                alfa_arr = np.clip((dist - soglia) / (soglia * 5) * 255, 0, 255).astype(np.uint8)
+
+                w_reale, h_reale = img_raw.size
+                img_finale = Image.new("RGBA", (w_reale, h_reale))
+                img_finale.paste(img_raw, (0, 0))
+                img_finale.putalpha(Image.fromarray(alfa_arr, "L"))
+
+                bbox_eff = img_finale.getbbox()
+                if bbox_eff:
+                    pad = int(self.pad_y_var.get())
+                    x0 = max(0, bbox_eff[0] - pad)
+                    y0 = max(0, bbox_eff[1] - pad)
+                    x1 = min(w_reale, bbox_eff[2] + pad)
+                    y1 = min(h_reale, bbox_eff[3] + pad)
+                    img_finale = img_finale.crop((x0, y0, x1, y1))
+                img_output = img_finale
+            else:
+                img_output = self._cattura_area(box)
+        except Exception as e:
+            self.txt.config(bg=v_bg_txt)
+            self.tf.config(bg=v_bg_frm)
+            self.root.update()
+            messagebox.showerror("Errore cattura", f"Impossibile catturare l'area:\n{e}")
+            return
+
+        fp = filedialog.asksaveasfilename(defaultextension=".png", filetypes=[("PNG", "*.png")])
+        if fp:
+            try:
+                img_output.save(fp, "PNG")
+                self._apri_file(fp)
+            except PermissionError:
+                messagebox.showerror("Errore", f"Permessi insufficienti per scrivere:\n{fp}")
+            except Exception as e:
+                messagebox.showerror("Errore salvataggio", str(e))
+
+if __name__ == "__main__":
+    root = tk.Tk()
+    app = ScreenshotTextApp(root)
+    root.mainloop()
