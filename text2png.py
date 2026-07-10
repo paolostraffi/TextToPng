@@ -1,6 +1,6 @@
 import tkinter as tk
 from tkinter import messagebox, filedialog, colorchooser, font as tkfont, ttk
-from PIL import Image
+from PIL import Image, ImageChops
 import os
 import sys
 import time
@@ -312,29 +312,48 @@ class ScreenshotTextApp:
 
         try:
             if vuole_trans:
+                self.txt.config(bg="#000000")
+                self.tf.config(bg="#000000")
                 self.root.update_idletasks()
-                time.sleep(0.05)
-                img_raw = self._cattura_area(box)
+                self.root.update()
+                time.sleep(0.25)
+                img_nero = self._cattura_area(box)
 
-                arr = np.array(img_raw, dtype=np.float32)
-                m = 5
-                corners = np.concatenate([
-                    arr[:m, :m].reshape(-1, 3),
-                    arr[:m, -m:].reshape(-1, 3),
-                    arr[-m:, :m].reshape(-1, 3),
-                    arr[-m:, -m:].reshape(-1, 3),
-                ])
-                bg_sample = np.median(corners, axis=0)
+                self.txt.config(bg="#ffffff")
+                self.tf.config(bg="#ffffff")
+                self.root.update_idletasks()
+                self.root.update()
+                time.sleep(0.25)
+                img_bianco = self._cattura_area(box)
 
-                dist = np.sqrt(np.sum((arr - bg_sample) ** 2, axis=2))
+                arr_n = np.array(img_nero, dtype=np.float32)
+                arr_b = np.array(img_bianco, dtype=np.float32)
+                diff_max = np.abs(arr_b - arr_n).max()
 
-                soglia = 15
-                alfa_arr = np.clip((dist - soglia) / (soglia * 5) * 255, 0, 255).astype(np.uint8)
+                if diff_max < 10:
+                    time.sleep(0.5)
+                    self.txt.update_idletasks()
+                    self.txt.update()
+                    img_nero = self._cattura_area(box)
+                    self.txt.config(bg="#ffffff")
+                    self.tf.config(bg="#ffffff")
+                    self.root.update_idletasks()
+                    self.root.update()
+                    time.sleep(0.5)
+                    img_bianco = self._cattura_area(box)
 
-                w_reale, h_reale = img_raw.size
+                self.txt.config(bg=v_bg_txt)
+                self.tf.config(bg=v_bg_frm)
+                self.root.update()
+
+                differenza = ImageChops.subtract(img_bianco, img_nero)
+                differenza_grigi = differenza.convert("L")
+                alfa_finale = ImageChops.invert(differenza_grigi)
+
+                w_reale, h_reale = img_nero.size
                 img_finale = Image.new("RGBA", (w_reale, h_reale))
-                img_finale.paste(img_raw, (0, 0))
-                img_finale.putalpha(Image.fromarray(alfa_arr, "L"))
+                img_finale.paste(img_bianco, (0, 0))
+                img_finale.putalpha(alfa_finale)
 
                 bbox_eff = img_finale.getbbox()
                 if bbox_eff:
