@@ -49,7 +49,7 @@ class ScreenshotTextApp:
         eb.pack(side=tk.TOP, fill=tk.X, padx=5, pady=(0, 2))
 
         for e in ["bold", "italic", "underline", "strikethrough"]:
-            tk.Button(eb, text=e.upper(), width=4, command=lambda x=e: self.appl_st(x)).pack(side=tk.LEFT, padx=2)
+            tk.Button(eb, text=e.upper(), command=lambda x=e: self.appl_st(x)).pack(side=tk.LEFT, padx=2)
 
         tk.Button(eb, text="Colore Testo", command=self.col_fg).pack(side=tk.LEFT, padx=2)
         tk.Button(eb, text="Evidenzia", command=self.col_txt_bg).pack(side=tk.LEFT, padx=2)
