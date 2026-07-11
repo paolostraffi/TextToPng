@@ -1,287 +1,627 @@
-import tkinter as tk
-from tkinter import messagebox, filedialog, colorchooser, font as tkfont, ttk
-from PIL import Image, ImageChops
-import os
 import sys
-import time
+import os
 import subprocess
-import numpy as np
-import mss
+import time
 
-class ScreenshotTextApp:
-    def __init__(self, root):
-        self.root = root
-        self.root.title("Text to PNG - Dual-Matte Fixed")
-        self.root.geometry("850x650")
-        self.root.minsize(750, 550)
-        
-        self.cfg = {"fg": "#000000", "bg": "#ffffff", "tag_id": 0}
-        self.sel_range = None
-        self.crea_ui()
+from PyQt6.QtWidgets import (
+    QApplication, QMainWindow, QTextEdit, QWidget, QVBoxLayout, QHBoxLayout,
+    QToolBar, QFontComboBox, QComboBox, QPushButton, QLabel, QColorDialog,
+    QSpinBox, QDoubleSpinBox, QCheckBox, QRadioButton, QButtonGroup,
+    QFileDialog, QMessageBox, QFrame, QSizePolicy
+)
+from PyQt6.QtGui import (
+    QFont, QTextCharFormat, QTextBlockFormat, QTextCursor, QColor, QPen,
+    QAction, QActionGroup, QPalette, QFontDatabase, QImage, QPainter
+)
+from PyQt6.QtCore import Qt, QCoreApplication, QTimer
 
-    def crea_ui(self):
-        # 1. BARRA SELEZIONE FONT
-        fb = tk.Frame(self.root, bg="#f0f0f0")
-        fb.pack(side=tk.TOP, fill=tk.X, padx=5, pady=(5, 0))
 
-        font_disponibili = sorted(list(set(tkfont.families())))
-        self.f_combo = ttk.Combobox(fb, values=font_disponibili, width=22)
-        self.f_combo.set("Arial")
-        self.f_combo.pack(side=tk.LEFT, padx=2)
-        self.f_combo.bind("<<ComboboxSelected>>", lambda _: self._on_font_change())
+class FontPreviewLabel(QLabel):
+    """Label che mostra preview del font selezionato, dimensione fissa 18px."""
+    def __init__(self, parent=None):
+        super().__init__("Aa. testo", parent)
+        self._font = QFont("Arial", 18)
+        self.setFont(self._font)
+        self.setMinimumWidth(80)
 
-        self.font_preview = tk.Label(fb, text="Aa. testo", font=("Arial", 18), bg="#f0f0f0", fg="#000000")
-        self.font_preview.pack(side=tk.LEFT, padx=(2, 10))
+    def update_font(self, family: str):
+        self._font.setFamily(family)
+        self.setFont(self._font)
 
-        self.s_var = tk.StringVar(value="24")
-        fr_dim = tk.Frame(fb, bg="#f0f0f0")
-        fr_dim.pack(side=tk.LEFT, padx=2)
-        tk.Button(fr_dim, text="-", width=2, command=lambda: self._val_meno(self.s_var, self._on_font_change, 1)).pack(side=tk.LEFT)
-        self.dim_combo = ttk.Combobox(fr_dim, values=[str(i) for i in range(10, 81, 10)], textvariable=self.s_var, width=4)
-        self.dim_combo.pack(side=tk.LEFT)
-        self.dim_combo.bind("<<ComboboxSelected>>", lambda _: self._on_font_change())
-        self.dim_combo.bind("<FocusOut>", lambda _: self._on_font_change())
-        self.dim_combo.bind("<Return>", lambda _: self._on_font_change())
-        tk.Button(fr_dim, text="+", width=2, command=lambda: self._val_piu(self.s_var, self._on_font_change, 200)).pack(side=tk.LEFT)
 
-        # 2. BARRA SELEZIONE EFFETTI
-        eb = tk.Frame(self.root, bg="#f0f0f0")
-        eb.pack(side=tk.TOP, fill=tk.X, padx=5, pady=(0, 2))
+class SpinMinusPlus(QWidget):
+    """Widget [-][combo/spinbox][+] per valori numerici."""
+    def __init__(self, label, values, default, vmin, vmax, step=1.0, parent=None):
+        super().__init__(parent)
+        self.vmin = vmin
+        self.vmax = vmax
+        self.step = step
+        self._callback = None
 
-        for e in ["bold", "italic", "underline", "strikethrough"]:
-            tk.Button(eb, text=e.upper(), command=lambda x=e: self.appl_st(x)).pack(side=tk.LEFT, padx=2)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(2)
 
-        tk.Button(eb, text="Colore Testo", command=self.col_fg).pack(side=tk.LEFT, padx=2)
-        tk.Button(eb, text="Evidenzia", command=self.col_txt_bg).pack(side=tk.LEFT, padx=2)
+        lbl = QLabel(label)
+        layout.addWidget(lbl)
 
-        # 2. BARRA SETTAGGI IMPAGINAZIONE & PADDING
-        sb = tk.Frame(self.root, bg="#f0f0f0")
-        sb.pack(side=tk.TOP, fill=tk.X, padx=5, pady=2)
+        self.btn_m = QPushButton("-")
+        self.btn_m.setFixedWidth(24)
+        layout.addWidget(self.btn_m)
 
-        self.lh_var = tk.StringVar(value="36")
-        self._crea_controllo(sb, "Interlinea:", self.lh_var, ["24", "36", "48", "72"], self.agg_par, 1, 200)
+        self.combo = QComboBox()
+        self.combo.setEditable(True)
+        self.combo.addItems([str(v) for v in values])
+        self.combo.setCurrentText(str(default))
+        self.combo.setFixedWidth(50)
+        layout.addWidget(self.combo)
 
-        self.al_var = tk.StringVar(value="left")
-        tk.OptionMenu(sb, self.al_var, "left", "center", "right", "justify", command=lambda _: self.agg_par()).pack(side=tk.LEFT, padx=2)
+        self.btn_p = QPushButton("+")
+        self.btn_p.setFixedWidth(24)
+        layout.addWidget(self.btn_p)
 
-        self.pad_x_var = tk.StringVar(value="20")
-        self._crea_controllo(sb, "Pad Lati:", self.pad_x_var, ["0", "10", "20", "40", "60"], self.agg_padding, 0, 200)
+        self.btn_m.clicked.connect(self._decrement)
+        self.btn_p.clicked.connect(self._increment)
+        self.combo.currentTextChanged.connect(self._on_change)
+        self.combo.lineEdit().editingFinished.connect(self._on_change)
 
-        self.pad_y_var = tk.StringVar(value="20")
-        self._crea_controllo(sb, "Pad Alto/Basso:", self.pad_y_var, ["0", "10", "20", "40", "60"], self.agg_padding, 0, 200)
+    def set_callback(self, fn):
+        self._callback = fn
 
-        # 2b. BARRA SPAZIATURA
-        spb = tk.Frame(self.root, bg="#f0f0f0")
-        spb.pack(side=tk.TOP, fill=tk.X, padx=5, pady=(0, 2))
+    def value(self):
+        try:
+            return float(self.combo.currentText())
+        except ValueError:
+            return self.vmin
 
-        self.sp_var = tk.StringVar(value="0")
-        self._crea_controllo(spb, "Spaziatura:", self.sp_var, ["0", "0.2", "0.4", "0.6", "0.8", "1.0"], self._applica_spaziatura, 0, 20, 0.2)
-        tk.Button(spb, text="Applica", command=self._applica_spaziatura).pack(side=tk.LEFT, padx=(2, 0))
-        tk.Button(spb, text="Rimuovi", command=self._rimuovi_spaziatura).pack(side=tk.LEFT, padx=2)
+    def set_value(self, v):
+        s = str(int(v)) if v == int(v) else str(round(v, 2))
+        self.combo.setCurrentText(s)
 
-        # 3. BARRA INFERIORE SALVATAGGIO
-        bb = tk.Frame(self.root, bd=1, relief=tk.GROOVE)
-        bb.pack(side=tk.BOTTOM, fill=tk.X, padx=5, pady=5)
-
-        self.bg_type = tk.StringVar(value="trasparente")
-        tk.Radiobutton(bb, text="Trasparente", variable=self.bg_type, value="trasparente").pack(side=tk.LEFT, padx=5)
-        tk.Radiobutton(bb, text="Colore Sfondo:", variable=self.bg_type, value="col").pack(side=tk.LEFT, padx=5)
-        tk.Button(bb, text="Scegli Sfondo", command=self.col_png_bg).pack(side=tk.LEFT, padx=2)
-
-        tk.Button(bb, text="Esporta PNG", bg="#0078D4", fg="white", font=("Arial", 10, "bold"), command=self.esporta_screenshot).pack(side=tk.RIGHT, padx=10, pady=5)
-
-        # 4. CONTENITORE DELL'AREA DI TESTO
-        self.tf = tk.Frame(self.root, bg="#ffffff", bd=1, relief=tk.SOLID)
-        self.tf.pack(side=tk.TOP, fill=tk.BOTH, expand=True, padx=15, pady=5)
-        
-        self.txt = tk.Text(self.tf, wrap=tk.WORD, font=("Arial", 24), bg="#ffffff", fg="#000000", spacing1=5, spacing3=5, undo=True, bd=0, highlightthickness=0)
-        self.txt.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        self.txt.bind("<ButtonRelease-1>", self._salvaSelezione)
-        self.txt.bind("<KeyRelease>", self._salvaSelezione)
-        
-        sb_y = tk.Scrollbar(self.tf, command=self.txt.yview)
-        sb_y.pack(side=tk.RIGHT, fill=tk.Y)
-        self.txt.config(yscrollcommand=sb_y.set)
-        
-        self.txt.insert(tk.END, "Testo definitivo.\nL'algoritmo basato su ImageChops elimina i subpixel colorati in modo stabile.")
-        
-        self.agg_padding()
-        self.agg_par()
-
-    def col_fg(self):
-        c = colorchooser.askcolor(title="Colore del Testo")
-        if c and c[1]: 
-            self.cfg["fg"] = c[1]
-            self.appl_st("color")
-
-    def col_txt_bg(self):
-        c = colorchooser.askcolor(title="Colore Evidenziazione")
-        if c and c[1]: 
-            self.cfg["bg"] = c[1]
-            self.appl_st("highlight")
-
-    def col_png_bg(self):
-        c = colorchooser.askcolor(title="Sfondo del PNG")
-        if c and c[1]: 
-            self.cfg["png_bg"] = c[1]
-            self.bg_type.set("col")
-            self.txt.config(bg=c[1])
-            self.tf.config(bg=c[1])
-
-    def _crea_controllo(self, parent, label_text, var, values, on_change, vmin, vmax, step=1):
-        tk.Label(parent, text=label_text, bg="#f0f0f0").pack(side=tk.LEFT, padx=2)
-        fr = tk.Frame(parent, bg="#f0f0f0")
-        fr.pack(side=tk.LEFT, padx=2)
-        tk.Button(fr, text="-", width=2, command=lambda: self._val_meno(var, on_change, vmin, step)).pack(side=tk.LEFT)
-        combo = ttk.Combobox(fr, values=values, textvariable=var, width=4)
-        combo.pack(side=tk.LEFT)
-        combo.bind("<<ComboboxSelected>>", lambda _: on_change())
-        combo.bind("<FocusOut>", lambda _: on_change())
-        combo.bind("<Return>", lambda _: on_change())
-        tk.Button(fr, text="+", width=2, command=lambda: self._val_piu(var, on_change, vmax, step)).pack(side=tk.LEFT)
-
-    def _fmt_val(self, v):
+    def _fmt(self, v):
         return str(int(v)) if v == int(v) else str(round(v, 2))
 
-    def _val_meno(self, var, on_change, vmin, step=1):
+    def _increment(self):
+        v = min(self.vmax, round(self.value() + self.step, 2))
+        self.set_value(v)
+        self._on_change()
+
+    def _decrement(self):
+        v = max(self.vmin, round(self.value() - self.step, 2))
+        self.set_value(v)
+        self._on_change()
+
+    def _on_change(self):
+        if self._callback:
+            self._callback()
+
+
+class TextEdit(QTextEdit):
+    """QTextEdit personalizzato."""
+    def __init__(self, parent=None):
+        super().__init__(parent)
+
+
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Text to PNG - Qt")
+        self.resize(850, 650)
+        self.setMinimumSize(750, 550)
+
+        self.cfg = {
+            "fg": QColor("#000000"),
+            "bg": QColor("#ffffff"),
+            "highlight_bg": QColor("#ffff00"),
+            "outline_color": QColor("#000000"),
+            "outline_width": 2.0,
+            "png_bg": QColor("#ffffff"),
+            "tag_id": 0,
+        }
+
+        self._in_format_change = False
+        self._spacing_value = 0.0
+
+        self._build_ui()
+        self._connect_signals()
+        self._load_initial_text()
+        self._update_format_from_cursor()
+
+    # ── UI BUILD ──────────────────────────────────────────────
+
+    def _build_ui(self):
+        central = QWidget()
+        self.setCentralWidget(central)
+        main_layout = QVBoxLayout(central)
+        main_layout.setContentsMargins(5, 5, 5, 5)
+        main_layout.setSpacing(3)
+
+        # 1. FONT BAR
+        font_bar = self._build_font_bar()
+        main_layout.addWidget(font_bar)
+
+        # 2. EFFECTS BAR
+        effects_bar = self._build_effects_bar()
+        main_layout.addWidget(effects_bar)
+
+        # 3. LAYOUT BAR
+        layout_bar = self._build_layout_bar()
+        main_layout.addWidget(layout_bar)
+
+        # 4. SPACING BAR
+        spacing_bar = self._build_spacing_bar()
+        main_layout.addWidget(spacing_bar)
+
+        # 5. TEXT EDIT
+        self.text_edit = TextEdit()
+        self.text_edit.setAcceptRichText(True)
+        self.text_edit.setUndoRedoEnabled(True)
+        self.text_edit.setFont(QFont("Arial", 24))
+        self.text_edit.setTextColor(QColor("#000000"))
+        self.text_edit.document().setDefaultFont(QFont("Arial", 24))
+        self.text_edit.setLineWrapMode(QTextEdit.LineWrapMode.WidgetWidth)
+        main_layout.addWidget(self.text_edit, 1)
+
+        # 6. BOTTOM BAR
+        bottom_bar = self._build_bottom_bar()
+        main_layout.addWidget(bottom_bar)
+
+    def _build_font_bar(self):
+        bar = QFrame()
+        bar.setFrameShape(QFrame.Shape.StyledPanel)
+        layout = QHBoxLayout(bar)
+        layout.setContentsMargins(4, 2, 4, 2)
+        layout.setSpacing(4)
+
+        self.font_combo = QFontComboBox()
+        self.font_combo.setCurrentFont(QFont("Arial"))
+        self.font_combo.setFixedWidth(200)
+        layout.addWidget(self.font_combo)
+
+        self.font_preview = FontPreviewLabel()
+        layout.addWidget(self.font_preview)
+
+        self.size_ctrl = SpinMinusPlus("Dim:", list(range(10, 81, 5)), 24, 1, 200, 1)
+        layout.addWidget(self.size_ctrl)
+
+        layout.addStretch()
+        return bar
+
+    def _build_effects_bar(self):
+        bar = QFrame()
+        bar.setFrameShape(QFrame.Shape.StyledPanel)
+        layout = QHBoxLayout(bar)
+        layout.setContentsMargins(4, 2, 4, 2)
+        layout.setSpacing(4)
+
+        self.btn_bold = QPushButton("BOLD")
+        self.btn_bold.setCheckable(True)
+        layout.addWidget(self.btn_bold)
+
+        self.btn_italic = QPushButton("ITALIC")
+        self.btn_italic.setCheckable(True)
+        layout.addWidget(self.btn_italic)
+
+        self.btn_underline = QPushButton("UNDERLINE")
+        self.btn_underline.setCheckable(True)
+        layout.addWidget(self.btn_underline)
+
+        self.btn_strike = QPushButton("STRIKETHROUGH")
+        self.btn_strike.setCheckable(True)
+        layout.addWidget(self.btn_strike)
+
+        self.btn_text_color = QPushButton("Colore Testo")
+        layout.addWidget(self.btn_text_color)
+
+        self.btn_highlight = QPushButton("Evidenzia")
+        layout.addWidget(self.btn_highlight)
+
+        self._add_separator(layout)
+
+        # Outline controls
+        self.chk_outline = QCheckBox("Outline")
+        layout.addWidget(self.chk_outline)
+
+        self.outline_width_spin = QDoubleSpinBox()
+        self.outline_width_spin.setRange(0.5, 20.0)
+        self.outline_width_spin.setValue(2.0)
+        self.outline_width_spin.setSingleStep(0.5)
+        self.outline_width_spin.setFixedWidth(55)
+        self.outline_width_spin.setSuffix("px")
+        layout.addWidget(self.outline_width_spin)
+
+        self.btn_outline_color = QPushButton("Colore Outline")
+        layout.addWidget(self.btn_outline_color)
+
+        layout.addStretch()
+        return bar
+
+    def _build_layout_bar(self):
+        bar = QFrame()
+        bar.setFrameShape(QFrame.Shape.StyledPanel)
+        layout = QHBoxLayout(bar)
+        layout.setContentsMargins(4, 2, 4, 2)
+        layout.setSpacing(4)
+
+        self.line_height_ctrl = SpinMinusPlus(
+            "Interlinea:", ["15", "50", "75", "100", "125", "150", "175", "200"], 100, 10, 200, 1
+        )
+        layout.addWidget(self.line_height_ctrl)
+
+        self.align_combo = QComboBox()
+        self.align_combo.addItems(["left", "center", "right", "justify"])
+        self.align_combo.setFixedWidth(70)
+        layout.addWidget(QLabel("Allinea:"))
+        layout.addWidget(self.align_combo)
+
+        self.pad_x_ctrl = SpinMinusPlus("Pad X:", ["0", "10", "20", "40", "60"], 20, 0, 200, 5)
+        layout.addWidget(self.pad_x_ctrl)
+
+        self.pad_y_ctrl = SpinMinusPlus("Pad Y:", ["0", "10", "20", "40", "60"], 20, 0, 200, 5)
+        layout.addWidget(self.pad_y_ctrl)
+
+        layout.addStretch()
+        return bar
+
+    def _build_spacing_bar(self):
+        bar = QFrame()
+        bar.setFrameShape(QFrame.Shape.StyledPanel)
+        layout = QHBoxLayout(bar)
+        layout.setContentsMargins(4, 2, 4, 2)
+        layout.setSpacing(4)
+
+        self.spacing_ctrl = SpinMinusPlus(
+            "Spaziatura:", ["0", "0.2", "0.4", "0.6", "0.8", "1.0"],
+            0, 0, 20, 0.2
+        )
+        layout.addWidget(self.spacing_ctrl)
+
+        self.btn_apply_spacing = QPushButton("Applica")
+        layout.addWidget(self.btn_apply_spacing)
+
+        self.btn_remove_spacing = QPushButton("Rimuovi")
+        layout.addWidget(self.btn_remove_spacing)
+
+        layout.addStretch()
+        return bar
+
+    def _build_bottom_bar(self):
+        bar = QFrame()
+        bar.setFrameShape(QFrame.Shape.StyledPanel)
+        layout = QHBoxLayout(bar)
+        layout.setContentsMargins(4, 2, 4, 2)
+        layout.setSpacing(4)
+
+        self.bg_transparent = QRadioButton("Trasparente")
+        self.bg_transparent.setChecked(True)
+        layout.addWidget(self.bg_transparent)
+
+        self.bg_color = QRadioButton("Colore Sfondo:")
+        layout.addWidget(self.bg_color)
+
+        self.btn_scegli_sfondo = QPushButton("Scegli Sfondo")
+        layout.addWidget(self.btn_scegli_sfondo)
+
+        self.btn_esporta = QPushButton("Esporta PNG")
+        self.btn_esporta.setStyleSheet(
+            "QPushButton { background-color: #0078D4; color: white; font-weight: bold; padding: 4px 12px; }"
+        )
+        layout.addWidget(self.btn_esporta)
+
+        layout.addStretch()
+        return bar
+
+    def _add_separator(self, layout):
+        sep = QFrame()
+        sep.setFrameShape(QFrame.Shape.VLine)
+        sep.setFrameShadow(QFrame.Shadow.Sunken)
+        layout.addWidget(sep)
+
+    # ── SIGNALS ───────────────────────────────────────────────
+
+    def _connect_signals(self):
+        self.font_combo.currentFontChanged.connect(self._on_font_changed)
+        self.size_ctrl.set_callback(self._on_size_changed)
+
+        self.btn_bold.clicked.connect(lambda: self._toggle_effect("bold"))
+        self.btn_italic.clicked.connect(lambda: self._toggle_effect("italic"))
+        self.btn_underline.clicked.connect(lambda: self._toggle_effect("underline"))
+        self.btn_strike.clicked.connect(lambda: self._toggle_effect("strike"))
+
+        self.btn_text_color.clicked.connect(self._pick_text_color)
+        self.btn_highlight.clicked.connect(self._pick_highlight_color)
+
+        self.chk_outline.stateChanged.connect(self._apply_outline)
+        self.outline_width_spin.valueChanged.connect(self._apply_outline)
+        self.btn_outline_color.clicked.connect(self._pick_outline_color)
+
+        self.line_height_ctrl.set_callback(self._apply_line_height)
+        self.align_combo.currentTextChanged.connect(self._apply_alignment)
+        self.pad_x_ctrl.set_callback(self._apply_padding)
+        self.pad_y_ctrl.set_callback(self._apply_padding)
+
+        self.spacing_ctrl.set_callback(lambda: None)
+        self.btn_apply_spacing.clicked.connect(self._apply_spacing)
+        self.btn_remove_spacing.clicked.connect(self._remove_spacing)
+
+        self.bg_transparent.toggled.connect(self._toggle_bg_mode)
+        self.bg_color.toggled.connect(self._toggle_bg_mode)
+        self.btn_scegli_sfondo.clicked.connect(self._pick_png_bg)
+        self.btn_esporta.clicked.connect(self._esporta_png)
+
+        self.text_edit.cursorPositionChanged.connect(self._on_cursor_moved)
+        self.text_edit.selectionChanged.connect(self._on_selection_changed)
+
+    # ── FONT ──────────────────────────────────────────────────
+
+    def _on_font_changed(self, font: QFont):
+        self.font_preview.update_font(font.family())
+        self._apply_font_to_selection()
+
+    def _on_size_changed(self):
+        self._apply_font_to_selection()
+
+    def _apply_font_to_selection(self):
+        cursor = self.text_edit.textCursor()
+        if not cursor.hasSelection():
+            return
+        fmt = QTextCharFormat()
+        fmt.setFontFamily(self.font_combo.currentFont().family())
+        fmt.setFontPointSize(self.size_ctrl.value())
+        cursor.mergeCharFormat(fmt)
+        self.text_edit.setTextCursor(cursor)
+
+    # ── EFFECTS ───────────────────────────────────────────────
+
+    def _toggle_effect(self, effect: str):
+        cursor = self.text_edit.textCursor()
+        if not cursor.hasSelection():
+            return
+        fmt = QTextCharFormat()
+        if effect == "bold":
+            current = cursor.charFormat().fontWeight()
+            fmt.setFontWeight(QFont.Weight.Bold if current != QFont.Weight.Bold else QFont.Weight.Normal)
+        elif effect == "italic":
+            current = cursor.charFormat().fontItalic()
+            fmt.setFontItalic(not current)
+        elif effect == "underline":
+            current = cursor.charFormat().fontUnderline()
+            fmt.setFontUnderline(not current)
+        elif effect == "strike":
+            current = cursor.charFormat().fontStrikeOut()
+            fmt.setFontStrikeOut(not current)
+        cursor.mergeCharFormat(fmt)
+        self.text_edit.setTextCursor(cursor)
+
+    def _pick_text_color(self):
+        c = QColorDialog.getColor(self.cfg["fg"], self, "Colore del Testo")
+        if c.isValid():
+            self.cfg["fg"] = c
+            cursor = self.text_edit.textCursor()
+            if cursor.hasSelection():
+                fmt = QTextCharFormat()
+                fmt.setForeground(c)
+                cursor.mergeCharFormat(fmt)
+                self.text_edit.setTextCursor(cursor)
+
+    def _pick_highlight_color(self):
+        c = QColorDialog.getColor(self.cfg["highlight_bg"], self, "Colore Evidenziazione")
+        if c.isValid():
+            self.cfg["highlight_bg"] = c
+            cursor = self.text_edit.textCursor()
+            if cursor.hasSelection():
+                fmt = QTextCharFormat()
+                fmt.setBackground(c)
+                cursor.mergeCharFormat(fmt)
+                self.text_edit.setTextCursor(cursor)
+
+    # ── OUTLINE ───────────────────────────────────────────────
+
+    def _apply_outline(self):
+        if self._in_format_change:
+            return
+        cursor = self.text_edit.textCursor()
+        if not cursor.hasSelection():
+            return
+        fmt = QTextCharFormat()
+        if self.chk_outline.isChecked():
+            pen = QPen(self.cfg["outline_color"], self.outline_width_spin.value())
+            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            fmt.setTextOutline(pen)
+        else:
+            fmt.setTextOutline(QPen(Qt.PenStyle.NoPen))
+        cursor.mergeCharFormat(fmt)
+        self.text_edit.setTextCursor(cursor)
+
+    def _pick_outline_color(self):
+        c = QColorDialog.getColor(self.cfg["outline_color"], self, "Colore Outline")
+        if c.isValid():
+            self.cfg["outline_color"] = c
+            if self.chk_outline.isChecked():
+                self._apply_outline()
+
+    # ── LAYOUT ────────────────────────────────────────────────
+
+    def _apply_line_height(self):
+        lh = int(self.line_height_ctrl.value())
+        cursor = self.text_edit.textCursor()
+        cursor.select(QTextCursor.SelectionType.Document)
+        block_fmt = QTextBlockFormat()
+        block_fmt.setLineHeight(lh, 1)
+        cursor.mergeBlockFormat(block_fmt)
+        self.text_edit.setTextCursor(cursor)
+
+    def _apply_alignment(self):
+        align_map = {
+            "left": Qt.AlignmentFlag.AlignLeft,
+            "center": Qt.AlignmentFlag.AlignCenter,
+            "right": Qt.AlignmentFlag.AlignRight,
+            "justify": Qt.AlignmentFlag.AlignJustify,
+        }
+        align = align_map.get(self.align_combo.currentText(), Qt.AlignmentFlag.AlignLeft)
+        cursor = self.text_edit.textCursor()
+        cursor.select(QTextCursor.SelectionType.Document)
+        block_fmt = QTextBlockFormat()
+        block_fmt.setAlignment(align)
+        cursor.mergeBlockFormat(block_fmt)
+        self.text_edit.setTextCursor(cursor)
+
+    def _apply_padding(self):
+        px = int(self.pad_x_ctrl.value())
+        py = int(self.pad_y_ctrl.value())
+        self.text_edit.setContentsMargins(px, py, px, py)
+
+    # ── SPACING ───────────────────────────────────────────────
+
+    def _apply_spacing(self):
+        cursor = self.text_edit.textCursor()
+        if not cursor.hasSelection():
+            return
+        spacing_pct = self.spacing_ctrl.value() * 100 + 100
+        fmt = QTextCharFormat()
+        fmt.setFontLetterSpacing(spacing_pct)
+        cursor.mergeCharFormat(fmt)
+        self.text_edit.setTextCursor(cursor)
+
+    def _remove_spacing(self):
+        cursor = self.text_edit.textCursor()
+        if not cursor.hasSelection():
+            return
+        fmt = QTextCharFormat()
+        fmt.setFontLetterSpacing(100)
+        cursor.mergeCharFormat(fmt)
+        self.text_edit.setTextCursor(cursor)
+
+    # ── BACKGROUND ────────────────────────────────────────────
+
+    def _toggle_bg_mode(self):
+        if self.bg_transparent.isChecked():
+            self.text_edit.setStyleSheet("background-color: white;")
+        else:
+            c = self.cfg["png_bg"]
+            self.text_edit.setStyleSheet(f"background-color: {c.name()};")
+
+    def _pick_png_bg(self):
+        c = QColorDialog.getColor(self.cfg["png_bg"], self, "Sfondo del PNG")
+        if c.isValid():
+            self.cfg["png_bg"] = c
+            self.bg_color.setChecked(True)
+            self.text_edit.setStyleSheet(f"background-color: {c.name()};")
+
+    # ── CURSOR / SELECTION ────────────────────────────────────
+
+    def _on_cursor_moved(self):
+        self._update_format_from_cursor()
+
+    def _on_selection_changed(self):
+        self._update_format_from_cursor()
+
+    def _update_format_from_cursor(self):
+        if self._in_format_change:
+            return
+        self._in_format_change = True
+        cursor = self.text_edit.textCursor()
+        if cursor.hasSelection():
+            fmt = cursor.charFormat()
+            self.btn_bold.setChecked(fmt.fontWeight() >= QFont.Weight.Bold)
+            self.btn_italic.setChecked(fmt.fontItalic())
+            self.btn_underline.setChecked(fmt.fontUnderline())
+            self.btn_strike.setChecked(fmt.fontStrikeOut())
+
+            outline_pen = fmt.textOutline()
+            has_outline = outline_pen.style() != Qt.PenStyle.NoPen
+            self.chk_outline.blockSignals(True)
+            self.chk_outline.setChecked(has_outline)
+            self.chk_outline.blockSignals(False)
+            if has_outline:
+                self.cfg["outline_color"] = outline_pen.color()
+                self.outline_width_spin.blockSignals(True)
+                self.outline_width_spin.setValue(outline_pen.widthF())
+                self.outline_width_spin.blockSignals(False)
+
+            if fmt.font().family():
+                self.font_combo.blockSignals(True)
+                self.font_combo.setCurrentFont(fmt.font())
+                self.font_combo.blockSignals(False)
+                self.font_preview.update_font(fmt.font().family())
+            if fmt.fontPointSize() > 0:
+                self.size_ctrl.combo.blockSignals(True)
+                self.size_ctrl.set_value(fmt.fontPointSize())
+                self.size_ctrl.combo.blockSignals(False)
+        self._in_format_change = False
+
+    # ── EXPORT ────────────────────────────────────────────────
+
+    def _esporta_png(self):
+        vuole_trans = self.bg_transparent.isChecked()
         try:
-            v = max(vmin, round(float(var.get()) - step, 2))
-        except ValueError:
-            v = vmin
-        var.set(self._fmt_val(v))
-        on_change()
+            if vuole_trans:
+                img_output = self._render_transparent()
+            else:
+                img_output = self._render_with_bg()
 
-    def _val_piu(self, var, on_change, vmax, step=1):
-        try:
-            v = min(vmax, round(float(var.get()) + step, 2))
-        except ValueError:
-            v = vmax
-        var.set(self._fmt_val(v))
-        on_change()
+            path, _ = QFileDialog.getSaveFileName(
+                self, "Salva PNG", "", "PNG (*.png)"
+            )
+            if path:
+                if img_output.format() != QImage.Format.Format_ARGB32:
+                    img_output = img_output.convertToFormat(QImage.Format.Format_ARGB32)
+                img_output.save(path, "PNG")
+                self._open_file(path)
+        except Exception as e:
+            QMessageBox.critical(self, "Errore", f"Impossibile esportare:\n{e}")
 
-    HAIR_SPACE = "\u200a"
+    def _render_transparent(self):
+        doc = self.text_edit.document()
+        size = doc.size()
+        w = int(size.width()) + 2
+        h = int(size.height()) + 2
 
-    def _ha_selezione(self):
-        try:
-            self.txt.index(tk.SEL_FIRST)
-            self.txt.index(tk.SEL_LAST)
-            return True
-        except tk.TclError:
-            self.sel_range = None
-            return False
+        img = QImage(w, h, QImage.Format.Format_ARGB32)
+        img.fill(Qt.GlobalColor.transparent)
 
-    def _testo_con_tag(self, init, end):
-        chars = []
-        pos = init
-        while self.txt.compare(pos, "<", end):
-            char = self.txt.get(pos)
-            tags = self.txt.tag_names(pos)
-            chars.append((char, tags))
-            pos = self.txt.index(f"{pos}+1c")
-        return chars
+        painter = QPainter(img)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        doc.drawContents(painter)
+        painter.end()
 
-    def _inserisci_con_tag(self, pos, chars):
-        for char, tags in chars:
-            self.txt.insert(pos, char, tags)
-            pos = self.txt.index(f"{pos}+1c")
-        return pos
+        from PIL import Image as PILImage
+        pil_img = PILImage.frombytes("RGBA", (img.width(), img.height()), img.bits().asstring(img.sizeInBytes()))
+        bbox = pil_img.getbbox()
+        if bbox:
+            pad = int(self.pad_y_ctrl.value())
+            x0 = max(0, bbox[0] - pad)
+            y0 = max(0, bbox[1] - pad)
+            x1 = min(pil_img.width, bbox[2] + pad)
+            y1 = min(pil_img.height, bbox[3] + pad)
+            pil_img = pil_img.crop((x0, y0, x1, y1))
+            return QImage(
+                pil_img.tobytes(), pil_img.width, pil_img.height,
+                QImage.Format.Format_ARGB32
+            )
+        return img
 
-    def _applica_spaziatura(self):
-        if not self._ha_selezione():
-            return
-        init = self.txt.index(tk.SEL_FIRST)
-        end = self.txt.index(tk.SEL_LAST)
-        try:
-            n = float(self.sp_var.get())
-        except ValueError:
-            return
-        n_char = max(0, round(n * 5))
-        if n_char <= 0:
-            return
-        chars = self._testo_con_tag(init, end)
-        chars = [(c, t) for c, t in chars if c != self.HAIR_SPACE]
-        separatore = [(self.HAIR_SPACE, ())] * n_char
-        risultato = []
-        for i, (char, tags) in enumerate(chars):
-            if i > 0 and n_char > 0:
-                risultato.extend(separatore)
-            risultato.append((char, tags))
-        self.txt.delete(init, end)
-        fine = self._inserisci_con_tag(init, risultato)
-        self.txt.tag_add(tk.SEL, init, fine)
+    def _render_with_bg(self):
+        bg_color = self.cfg["png_bg"]
+        doc = self.text_edit.document()
+        size = doc.size()
+        w = int(size.width()) + 2
+        h = int(size.height()) + 2
 
-    def _rimuovi_spaziatura(self):
-        if not self._ha_selezione():
-            return
-        init = self.txt.index(tk.SEL_FIRST)
-        end = self.txt.index(tk.SEL_LAST)
-        chars = self._testo_con_tag(init, end)
-        nuovi = [(c, t) for c, t in chars if c != self.HAIR_SPACE]
-        if len(nuovi) == len(chars):
-            return
-        self.txt.delete(init, end)
-        fine = self._inserisci_con_tag(init, nuovi)
-        self.txt.tag_add(tk.SEL, init, fine)
+        img = QImage(w, h, QImage.Format.Format_ARGB32)
+        img.fill(bg_color)
 
-    def _salvaSelezione(self, event=None):
-        try:
-            self.sel_range = (self.txt.index(tk.SEL_FIRST), self.txt.index(tk.SEL_LAST))
-        except tk.TclError:
-            self.sel_range = None
+        painter = QPainter(img)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        doc.drawContents(painter)
+        painter.end()
+        return img
 
-    def _on_font_change(self):
-        f = self.f_combo.get()
-        try:
-            s = int(self.s_var.get())
-        except ValueError:
-            return
-        self.font_preview.config(font=(f, 18))
-        self.appl_st("font")
+    # ── UTILS ─────────────────────────────────────────────────
 
-    def agg_padding(self):
-        px = int(self.pad_x_var.get())
-        py = int(self.pad_y_var.get())
-        self.txt.pack_configure(padx=px, pady=py)
-
-    def agg_par(self):
-        align = self.al_var.get()
-        lh_px = int(self.lh_var.get())
-        self.txt.tag_configure("layout_g", justify=align, spacing2=max(0, lh_px - 30))
-        self.txt.tag_add("layout_g", "1.0", tk.END)
-
-    def appl_st(self, eff=None):
-        if not self.sel_range:
-            return
-        init, end = self.sel_range
-        self.cfg["tag_id"] += 1
-        tn = f"st_{self.cfg['tag_id']}"
-        f, s = self.f_combo.get(), int(self.s_var.get())
-        
-        if eff == "color": 
-            self.txt.tag_configure(tn, foreground=self.cfg["fg"])
-        elif eff == "highlight":
-            self.txt.tag_configure(tn, background=self.cfg["bg"])
-        elif eff in ["bold", "italic"]: 
-            self.txt.tag_configure(tn, font=(f, s, eff))
-        elif eff == "underline": 
-            self.txt.tag_configure(tn, underline=True)
-        elif eff == "strikethrough": 
-            self.txt.tag_configure(tn, overstrike=True)
-        elif eff == "font": 
-            self.txt.tag_configure(tn, font=(f, s, "normal"))
-            
-        self.txt.tag_add(tn, init, end)
-        self.agg_par()
-
-    def _cattura_area(self, box):
-        with mss.MSS() as sct:
-            monitor = {"left": box[0], "top": box[1], "width": box[2] - box[0], "height": box[3] - box[1]}
-            shot = sct.grab(monitor)
-            arr = np.frombuffer(shot.raw, dtype=np.uint8).reshape(shot.height, shot.width, 4)
-            rgb = arr[:, :, [2, 1, 0]]
-            return Image.fromarray(rgb, "RGB")
-
-    def _apri_file(self, path):
+    def _open_file(self, path):
         try:
             if sys.platform == "win32":
                 os.startfile(path)
@@ -290,100 +630,25 @@ class ScreenshotTextApp:
             else:
                 subprocess.Popen(["xdg-open", path])
         except Exception:
-            messagebox.showwarning("Avviso", f"File salvato in:\n{path}\n\nImpossibile aprirlo automaticamente.")
+            QMessageBox.warning(
+                self, "Avviso",
+                f"File salvato in:\n{path}\n\nImpossibile aprirlo automaticamente."
+            )
 
-    def esporta_screenshot(self):
-        try:
-            self.txt.tag_remove(tk.SEL, "1.0", tk.END)
-        except tk.TclError:
-            pass
+    def _load_initial_text(self):
+        self.text_edit.setPlainText(
+            "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Vestibulum consequat mi quis pretium semper. Proin luctus orci ac neque venenatis, quis commodo dolor posuere. Curabitur dignissim sapien quis cursus egestas. Donec blandit auctor arcu, nec pellentesque eros molestie eget. In consectetur aliquam hendrerit. Sed cursus mauris vitae ligula pellentesque, non pellentesque urna aliquet. Fusce placerat mauris enim, nec rutrum purus semper vel. Praesent tincidunt neque eu pellentesque pharetra. Fusce pellentesque est orci."
+        )
+        self._apply_padding()
+        self._apply_alignment()
 
-        self.root.update_idletasks()
-        v_bg_txt = self.txt.cget("bg")
-        v_bg_frm = self.tf.cget("bg")
-        vuole_trans = (self.bg_type.get() == "trasparente")
 
-        margin = 4
-        x = self.tf.winfo_rootx() + margin
-        y = self.tf.winfo_rooty() + margin
-        w_frm = self.tf.winfo_width() - margin * 2
-        h_frm = self.tf.winfo_height() - margin * 2
-        box = (x, y, x + w_frm, y + h_frm)
+def main():
+    app = QApplication(sys.argv)
+    window = MainWindow()
+    window.show()
+    sys.exit(app.exec())
 
-        try:
-            if vuole_trans:
-                self.txt.config(bg="#000000")
-                self.tf.config(bg="#000000")
-                self.root.update_idletasks()
-                self.root.update()
-                time.sleep(0.25)
-                img_nero = self._cattura_area(box)
-
-                self.txt.config(bg="#ffffff")
-                self.tf.config(bg="#ffffff")
-                self.root.update_idletasks()
-                self.root.update()
-                time.sleep(0.25)
-                img_bianco = self._cattura_area(box)
-
-                arr_n = np.array(img_nero, dtype=np.float32)
-                arr_b = np.array(img_bianco, dtype=np.float32)
-                diff_max = np.abs(arr_b - arr_n).max()
-
-                if diff_max < 10:
-                    time.sleep(0.5)
-                    self.txt.update_idletasks()
-                    self.txt.update()
-                    img_nero = self._cattura_area(box)
-                    self.txt.config(bg="#ffffff")
-                    self.tf.config(bg="#ffffff")
-                    self.root.update_idletasks()
-                    self.root.update()
-                    time.sleep(0.5)
-                    img_bianco = self._cattura_area(box)
-
-                self.txt.config(bg=v_bg_txt)
-                self.tf.config(bg=v_bg_frm)
-                self.root.update()
-
-                differenza = ImageChops.subtract(img_bianco, img_nero)
-                differenza_grigi = differenza.convert("L")
-                alfa_finale = ImageChops.invert(differenza_grigi)
-
-                w_reale, h_reale = img_nero.size
-                img_finale = Image.new("RGBA", (w_reale, h_reale))
-                img_finale.paste(img_bianco, (0, 0))
-                img_finale.putalpha(alfa_finale)
-
-                bbox_eff = img_finale.getbbox()
-                if bbox_eff:
-                    pad = int(self.pad_y_var.get())
-                    x0 = max(0, bbox_eff[0] - pad)
-                    y0 = max(0, bbox_eff[1] - pad)
-                    x1 = min(w_reale, bbox_eff[2] + pad)
-                    y1 = min(h_reale, bbox_eff[3] + pad)
-                    img_finale = img_finale.crop((x0, y0, x1, y1))
-                img_output = img_finale
-            else:
-                img_output = self._cattura_area(box)
-        except Exception as e:
-            self.txt.config(bg=v_bg_txt)
-            self.tf.config(bg=v_bg_frm)
-            self.root.update()
-            messagebox.showerror("Errore cattura", f"Impossibile catturare l'area:\n{e}")
-            return
-
-        fp = filedialog.asksaveasfilename(defaultextension=".png", filetypes=[("PNG", "*.png")])
-        if fp:
-            try:
-                img_output.save(fp, "PNG")
-                self._apri_file(fp)
-            except PermissionError:
-                messagebox.showerror("Errore", f"Permessi insufficienti per scrivere:\n{fp}")
-            except Exception as e:
-                messagebox.showerror("Errore salvataggio", str(e))
 
 if __name__ == "__main__":
-    root = tk.Tk()
-    app = ScreenshotTextApp(root)
-    root.mainloop()
+    main()
