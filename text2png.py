@@ -2,6 +2,7 @@ import sys
 import os
 import subprocess
 import time
+import json
 import math
 
 from PyQt6.QtWidgets import (
@@ -429,6 +430,16 @@ class MainWindow(QMainWindow):
         self.btn_scegli_sfondo = QPushButton("Scegli Sfondo")
         layout.addWidget(self.btn_scegli_sfondo)
 
+        self._add_separator(layout)
+
+        self.btn_salva = QPushButton("Salva")
+        layout.addWidget(self.btn_salva)
+
+        self.btn_carica = QPushButton("Carica")
+        layout.addWidget(self.btn_carica)
+
+        self._add_separator(layout)
+
         self.btn_esporta = QPushButton("Esporta PNG")
         self.btn_esporta.setStyleSheet(
             "QPushButton { background-color: #0078D4; color: white; font-weight: bold; padding: 4px 12px; }"
@@ -475,6 +486,9 @@ class MainWindow(QMainWindow):
         self.bg_color.toggled.connect(self._toggle_bg_mode)
         self.btn_scegli_sfondo.clicked.connect(self._pick_png_bg)
         self.btn_esporta.clicked.connect(self._esporta_png)
+
+        self.btn_salva.clicked.connect(self._save_project)
+        self.btn_carica.clicked.connect(self._load_project)
 
         self.text_window.text_edit.cursorPositionChanged.connect(self._on_cursor_moved)
         self.text_window.text_edit.selectionChanged.connect(self._on_selection_changed)
@@ -619,6 +633,49 @@ class MainWindow(QMainWindow):
         cursor.mergeCharFormat(fmt)
         self.text_window.text_edit.setTextCursor(cursor)
 
+    # ── FORMAT OVERRIDES (save/load helpers) ──────────────────
+
+    def _extract_format_overrides(self):
+        doc = self.text_window.text_edit.document()
+        overrides = []
+        block = doc.firstBlock()
+        while block.isValid():
+            it = block.begin()
+            while not it.atEnd():
+                fragment = it.fragment()
+                if fragment.isValid():
+                    fmt = fragment.charFormat()
+                    start = fragment.position()
+                    length = fragment.length()
+                    has_outline = fmt.hasProperty(QTextCharFormat.Property.TextOutline) and fmt.textOutline().style() != Qt.PenStyle.NoPen
+                    has_spacing = fmt.hasProperty(QTextCharFormat.Property.FontLetterSpacing) and abs(fmt.fontLetterSpacing() - 100) > 0.1
+                    if has_outline or has_spacing:
+                        entry = {"start": start, "end": start + length}
+                        if has_outline:
+                            pen = fmt.textOutline()
+                            entry["outline_color"] = pen.color().name()
+                            entry["outline_width"] = pen.widthF()
+                        if has_spacing:
+                            entry["letter_spacing"] = round((fmt.fontLetterSpacing() - 100) / 100, 2)
+                        overrides.append(entry)
+                it += 1
+            block = block.next()
+        return overrides
+
+    def _apply_format_overrides(self, overrides):
+        cursor = self.text_window.text_edit.textCursor()
+        for entry in overrides:
+            cursor.setPosition(entry["start"])
+            cursor.setPosition(entry["end"], QTextCursor.MoveMode.KeepAnchor)
+            fmt = QTextCharFormat()
+            if "outline_color" in entry:
+                pen = QPen(QColor(entry["outline_color"]), entry["outline_width"])
+                pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+                fmt.setTextOutline(pen)
+            if "letter_spacing" in entry:
+                fmt.setFontLetterSpacing(entry["letter_spacing"] * 100 + 100)
+            cursor.mergeCharFormat(fmt)
+
     # ── BACKGROUND ────────────────────────────────────────────
 
     def _toggle_bg_mode(self):
@@ -634,6 +691,83 @@ class MainWindow(QMainWindow):
             self.cfg["png_bg"] = c
             self.bg_color.setChecked(True)
             self.text_window.text_edit.setStyleSheet(f"background-color: {c.name()};")
+
+    # ── SAVE / LOAD PROJECT ──────────────────────────────────
+
+    def _save_project(self):
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Salva Progetto", "", "JSON (*.json)"
+        )
+        if not path:
+            return
+        if not path.lower().endswith(".json"):
+            path += ".json"
+        doc = self.text_window.text_edit.document()
+        block = doc.firstBlock()
+        block_fmt = block.blockFormat()
+        align_val = block_fmt.alignment()
+        align_map = {}
+        for name, flag in [
+            ("left", Qt.AlignmentFlag.AlignLeft),
+            ("center", Qt.AlignmentFlag.AlignCenter),
+            ("right", Qt.AlignmentFlag.AlignRight),
+            ("justify", Qt.AlignmentFlag.AlignJustify),
+        ]:
+            align_map[flag] = name
+        alignment = align_map.get(align_val, "left")
+        line_height = int(block_fmt.lineHeight())
+        data = {
+            "version": 1,
+            "document": {
+                "html": doc.toHtml(),
+                "format_overrides": self._extract_format_overrides(),
+            },
+            "settings": {
+                "line_height": line_height,
+                "alignment": alignment,
+                "padding_x": int(self.pad_x_ctrl.value()),
+                "padding_y": int(self.pad_y_ctrl.value()),
+                "bg_mode": "transparent" if self.bg_transparent.isChecked() else "color",
+                "bg_color": self.cfg["png_bg"].name(),
+            }
+        }
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+        except Exception as e:
+            QMessageBox.critical(self, "Errore", f"Impossibile salvare:\n{e}")
+
+    def _load_project(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Carica Progetto", "", "JSON (*.json)"
+        )
+        if not path:
+            return
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except Exception as e:
+            QMessageBox.critical(self, "Errore", f"Impossibile leggere il file:\n{e}")
+            return
+        self.text_window.text_edit.document().setHtml(data["document"]["html"])
+        self._apply_format_overrides(data["document"].get("format_overrides", []))
+        settings = data.get("settings", {})
+        self.line_height_ctrl.set_value(settings.get("line_height", 100))
+        self._apply_line_height()
+        self.align_combo.setCurrentText(settings.get("alignment", "left"))
+        self._apply_alignment()
+        self.pad_x_ctrl.set_value(settings.get("padding_x", 20))
+        self.pad_y_ctrl.set_value(settings.get("padding_y", 20))
+        self._apply_padding()
+        bg_mode = settings.get("bg_mode", "transparent")
+        if bg_mode == "color":
+            bg_color = QColor(settings.get("bg_color", "#ffffff"))
+            self.cfg["png_bg"] = bg_color
+            self.bg_color.setChecked(True)
+            self.text_window.text_edit.setStyleSheet(f"background-color: {bg_color.name()};")
+        else:
+            self.bg_transparent.setChecked(True)
+            self.text_window.text_edit.setStyleSheet("background-color: white;")
 
     # ── CURSOR / SELECTION ────────────────────────────────────
 
