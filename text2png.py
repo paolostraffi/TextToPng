@@ -15,7 +15,7 @@ from PyQt6.QtGui import (
     QFont, QTextCharFormat, QTextBlockFormat, QTextCursor, QColor, QPen,
     QAction, QActionGroup, QPalette, QFontDatabase, QImage, QPainter
 )
-from PyQt6.QtCore import Qt, QCoreApplication, QTimer, QRect, QSize, QPoint
+from PyQt6.QtCore import Qt, QCoreApplication, QTimer, QRect, QSize, QPoint, QEvent
 from PyQt6.QtGui import QGuiApplication
 
 
@@ -112,8 +112,16 @@ class TextWindow(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Text to PNG - Editor")
+        self.setWindowFlags(
+            self.windowFlags()
+            & ~Qt.WindowType.WindowCloseButtonHint
+            & ~Qt.WindowType.WindowMinimizeButtonHint
+        )
         self.resize(800, 600)
         self.setMinimumSize(20, 20)
+
+        self._sibling = None
+        self._allow_close = False
 
         screen = QGuiApplication.primaryScreen()
         if screen:
@@ -131,6 +139,23 @@ class TextWindow(QWidget):
         self.text_edit.document().setDefaultFont(QFont("Arial", 24))
         self.text_edit.setLineWrapMode(QTextEdit.LineWrapMode.WidgetWidth)
         layout.addWidget(self.text_edit)
+
+    def closeEvent(self, e):
+        if self._allow_close:
+            super().closeEvent(e)
+        else:
+            e.ignore()
+
+    def mousePressEvent(self, e):
+        super().mousePressEvent(e)
+        if self._sibling:
+            self._sibling.raise_()
+
+    def event(self, e):
+        if e.type() == QEvent.Type.WindowActivate:
+            if self._sibling:
+                self._sibling.raise_()
+        return super().event(e)
 
 
 class FontPreviewLabel(QLabel):
@@ -227,6 +252,8 @@ class MainWindow(QMainWindow):
         self.resize(400, 300)
         self.setMinimumSize(300, 200)
 
+        self._sibling = None
+
         self.cfg = {
             "fg": QColor("#000000"),
             "bg": QColor("#ffffff"),
@@ -241,12 +268,44 @@ class MainWindow(QMainWindow):
         self._spacing_value = 0.0
 
         self.text_window = TextWindow()
+        self.text_window._sibling = self
+        self._sibling = self.text_window
         self.text_window.show()
 
         self._build_ui()
         self._connect_signals()
         self._load_initial_text()
         self._update_format_from_cursor()
+
+    def mousePressEvent(self, e):
+        super().mousePressEvent(e)
+        if self._sibling:
+            self._sibling.raise_()
+        self.raise_()
+
+    def event(self, e):
+        if e.type() == QEvent.Type.WindowActivate:
+            if self._sibling:
+                self._sibling.raise_()
+            self.raise_()
+        return super().event(e)
+
+    def closeEvent(self, e):
+        if self._sibling:
+            self._sibling._allow_close = True
+            self._sibling.close()
+        super().closeEvent(e)
+
+    def changeEvent(self, e):
+        if e.type() == QEvent.Type.WindowStateChange:
+            if self._sibling:
+                if self.isMinimized():
+                    self._sibling.showMinimized()
+                elif self.isMaximized():
+                    self._sibling.showMaximized()
+                else:
+                    self._sibling.showNormal()
+        super().changeEvent(e)
 
     # ── UI BUILD ──────────────────────────────────────────────
 
