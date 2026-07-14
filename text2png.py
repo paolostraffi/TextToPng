@@ -13,7 +13,34 @@ from PyQt6.QtGui import (
     QFont, QTextCharFormat, QTextBlockFormat, QTextCursor, QColor, QPen,
     QAction, QActionGroup, QPalette, QFontDatabase, QImage, QPainter
 )
-from PyQt6.QtCore import Qt, QCoreApplication, QTimer
+from PyQt6.QtCore import Qt, QCoreApplication, QTimer, QRect
+from PyQt6.QtGui import QGuiApplication
+
+
+class TextWindow(QWidget):
+    """Finestra separata per l'inserimento del testo."""
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Text to PNG - Editor")
+        self.resize(800, 600)
+        self.setMinimumSize(20, 20)
+
+        screen = QGuiApplication.primaryScreen()
+        if screen:
+            max_rect = screen.virtualGeometry()
+            self.setMaximumSize(max_rect.width(), max_rect.height())
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+
+        self.text_edit = TextEdit()
+        self.text_edit.setAcceptRichText(True)
+        self.text_edit.setUndoRedoEnabled(True)
+        self.text_edit.setFont(QFont("Arial", 24))
+        self.text_edit.setTextColor(QColor("#000000"))
+        self.text_edit.document().setDefaultFont(QFont("Arial", 24))
+        self.text_edit.setLineWrapMode(QTextEdit.LineWrapMode.WidgetWidth)
+        layout.addWidget(self.text_edit)
 
 
 class FontPreviewLabel(QLabel):
@@ -106,8 +133,8 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Text to PNG - Qt")
-        self.resize(850, 650)
-        self.setMinimumSize(750, 550)
+        self.resize(400, 300)
+        self.setMinimumSize(300, 200)
 
         self.cfg = {
             "fg": QColor("#000000"),
@@ -121,6 +148,9 @@ class MainWindow(QMainWindow):
 
         self._in_format_change = False
         self._spacing_value = 0.0
+
+        self.text_window = TextWindow()
+        self.text_window.show()
 
         self._build_ui()
         self._connect_signals()
@@ -151,16 +181,6 @@ class MainWindow(QMainWindow):
         # 4. SPACING BAR
         spacing_bar = self._build_spacing_bar()
         main_layout.addWidget(spacing_bar)
-
-        # 5. TEXT EDIT
-        self.text_edit = TextEdit()
-        self.text_edit.setAcceptRichText(True)
-        self.text_edit.setUndoRedoEnabled(True)
-        self.text_edit.setFont(QFont("Arial", 24))
-        self.text_edit.setTextColor(QColor("#000000"))
-        self.text_edit.document().setDefaultFont(QFont("Arial", 24))
-        self.text_edit.setLineWrapMode(QTextEdit.LineWrapMode.WidgetWidth)
-        main_layout.addWidget(self.text_edit, 1)
 
         # 6. BOTTOM BAR
         bottom_bar = self._build_bottom_bar()
@@ -349,8 +369,8 @@ class MainWindow(QMainWindow):
         self.btn_scegli_sfondo.clicked.connect(self._pick_png_bg)
         self.btn_esporta.clicked.connect(self._esporta_png)
 
-        self.text_edit.cursorPositionChanged.connect(self._on_cursor_moved)
-        self.text_edit.selectionChanged.connect(self._on_selection_changed)
+        self.text_window.text_edit.cursorPositionChanged.connect(self._on_cursor_moved)
+        self.text_window.text_edit.selectionChanged.connect(self._on_selection_changed)
 
     # ── FONT ──────────────────────────────────────────────────
 
@@ -362,19 +382,19 @@ class MainWindow(QMainWindow):
         self._apply_font_to_selection()
 
     def _apply_font_to_selection(self):
-        cursor = self.text_edit.textCursor()
+        cursor = self.text_window.text_edit.textCursor()
         if not cursor.hasSelection():
             return
         fmt = QTextCharFormat()
         fmt.setFontFamily(self.font_combo.currentFont().family())
         fmt.setFontPointSize(self.size_ctrl.value())
         cursor.mergeCharFormat(fmt)
-        self.text_edit.setTextCursor(cursor)
+        self.text_window.text_edit.setTextCursor(cursor)
 
     # ── EFFECTS ───────────────────────────────────────────────
 
     def _toggle_effect(self, effect: str):
-        cursor = self.text_edit.textCursor()
+        cursor = self.text_window.text_edit.textCursor()
         if not cursor.hasSelection():
             return
         fmt = QTextCharFormat()
@@ -391,36 +411,36 @@ class MainWindow(QMainWindow):
             current = cursor.charFormat().fontStrikeOut()
             fmt.setFontStrikeOut(not current)
         cursor.mergeCharFormat(fmt)
-        self.text_edit.setTextCursor(cursor)
+        self.text_window.text_edit.setTextCursor(cursor)
 
     def _pick_text_color(self):
         c = QColorDialog.getColor(self.cfg["fg"], self, "Colore del Testo")
         if c.isValid():
             self.cfg["fg"] = c
-            cursor = self.text_edit.textCursor()
+            cursor = self.text_window.text_edit.textCursor()
             if cursor.hasSelection():
                 fmt = QTextCharFormat()
                 fmt.setForeground(c)
                 cursor.mergeCharFormat(fmt)
-                self.text_edit.setTextCursor(cursor)
+                self.text_window.text_edit.setTextCursor(cursor)
 
     def _pick_highlight_color(self):
         c = QColorDialog.getColor(self.cfg["highlight_bg"], self, "Colore Evidenziazione")
         if c.isValid():
             self.cfg["highlight_bg"] = c
-            cursor = self.text_edit.textCursor()
+            cursor = self.text_window.text_edit.textCursor()
             if cursor.hasSelection():
                 fmt = QTextCharFormat()
                 fmt.setBackground(c)
                 cursor.mergeCharFormat(fmt)
-                self.text_edit.setTextCursor(cursor)
+                self.text_window.text_edit.setTextCursor(cursor)
 
     # ── OUTLINE ───────────────────────────────────────────────
 
     def _apply_outline(self):
         if self._in_format_change:
             return
-        cursor = self.text_edit.textCursor()
+        cursor = self.text_window.text_edit.textCursor()
         if not cursor.hasSelection():
             return
         fmt = QTextCharFormat()
@@ -431,7 +451,7 @@ class MainWindow(QMainWindow):
         else:
             fmt.setTextOutline(QPen(Qt.PenStyle.NoPen))
         cursor.mergeCharFormat(fmt)
-        self.text_edit.setTextCursor(cursor)
+        self.text_window.text_edit.setTextCursor(cursor)
 
     def _pick_outline_color(self):
         c = QColorDialog.getColor(self.cfg["outline_color"], self, "Colore Outline")
@@ -444,12 +464,12 @@ class MainWindow(QMainWindow):
 
     def _apply_line_height(self):
         lh = int(self.line_height_ctrl.value())
-        cursor = self.text_edit.textCursor()
+        cursor = self.text_window.text_edit.textCursor()
         cursor.select(QTextCursor.SelectionType.Document)
         block_fmt = QTextBlockFormat()
         block_fmt.setLineHeight(lh, 1)
         cursor.mergeBlockFormat(block_fmt)
-        self.text_edit.setTextCursor(cursor)
+        self.text_window.text_edit.setTextCursor(cursor)
 
     def _apply_alignment(self):
         align_map = {
@@ -459,54 +479,54 @@ class MainWindow(QMainWindow):
             "justify": Qt.AlignmentFlag.AlignJustify,
         }
         align = align_map.get(self.align_combo.currentText(), Qt.AlignmentFlag.AlignLeft)
-        cursor = self.text_edit.textCursor()
+        cursor = self.text_window.text_edit.textCursor()
         cursor.select(QTextCursor.SelectionType.Document)
         block_fmt = QTextBlockFormat()
         block_fmt.setAlignment(align)
         cursor.mergeBlockFormat(block_fmt)
-        self.text_edit.setTextCursor(cursor)
+        self.text_window.text_edit.setTextCursor(cursor)
 
     def _apply_padding(self):
         px = int(self.pad_x_ctrl.value())
         py = int(self.pad_y_ctrl.value())
-        self.text_edit.setContentsMargins(px, py, px, py)
+        self.text_window.text_edit.setContentsMargins(px, py, px, py)
 
     # ── SPACING ───────────────────────────────────────────────
 
     def _apply_spacing(self):
-        cursor = self.text_edit.textCursor()
+        cursor = self.text_window.text_edit.textCursor()
         if not cursor.hasSelection():
             return
         spacing_pct = self.spacing_ctrl.value() * 100 + 100
         fmt = QTextCharFormat()
         fmt.setFontLetterSpacing(spacing_pct)
         cursor.mergeCharFormat(fmt)
-        self.text_edit.setTextCursor(cursor)
+        self.text_window.text_edit.setTextCursor(cursor)
 
     def _remove_spacing(self):
-        cursor = self.text_edit.textCursor()
+        cursor = self.text_window.text_edit.textCursor()
         if not cursor.hasSelection():
             return
         fmt = QTextCharFormat()
         fmt.setFontLetterSpacing(100)
         cursor.mergeCharFormat(fmt)
-        self.text_edit.setTextCursor(cursor)
+        self.text_window.text_edit.setTextCursor(cursor)
 
     # ── BACKGROUND ────────────────────────────────────────────
 
     def _toggle_bg_mode(self):
         if self.bg_transparent.isChecked():
-            self.text_edit.setStyleSheet("background-color: white;")
+            self.text_window.text_edit.setStyleSheet("background-color: white;")
         else:
             c = self.cfg["png_bg"]
-            self.text_edit.setStyleSheet(f"background-color: {c.name()};")
+            self.text_window.text_edit.setStyleSheet(f"background-color: {c.name()};")
 
     def _pick_png_bg(self):
         c = QColorDialog.getColor(self.cfg["png_bg"], self, "Sfondo del PNG")
         if c.isValid():
             self.cfg["png_bg"] = c
             self.bg_color.setChecked(True)
-            self.text_edit.setStyleSheet(f"background-color: {c.name()};")
+            self.text_window.text_edit.setStyleSheet(f"background-color: {c.name()};")
 
     # ── CURSOR / SELECTION ────────────────────────────────────
 
@@ -520,7 +540,7 @@ class MainWindow(QMainWindow):
         if self._in_format_change:
             return
         self._in_format_change = True
-        cursor = self.text_edit.textCursor()
+        cursor = self.text_window.text_edit.textCursor()
         if cursor.hasSelection():
             fmt = cursor.charFormat()
             self.btn_bold.setChecked(fmt.fontWeight() >= QFont.Weight.Bold)
@@ -572,7 +592,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Errore", f"Impossibile esportare:\n{e}")
 
     def _render_transparent(self):
-        doc = self.text_edit.document()
+        doc = self.text_window.text_edit.document()
         size = doc.size()
         w = int(size.width()) + 2
         h = int(size.height()) + 2
@@ -604,7 +624,7 @@ class MainWindow(QMainWindow):
 
     def _render_with_bg(self):
         bg_color = self.cfg["png_bg"]
-        doc = self.text_edit.document()
+        doc = self.text_window.text_edit.document()
         size = doc.size()
         w = int(size.width()) + 2
         h = int(size.height()) + 2
@@ -636,7 +656,7 @@ class MainWindow(QMainWindow):
             )
 
     def _load_initial_text(self):
-        self.text_edit.setPlainText(
+        self.text_window.text_edit.setPlainText(
             "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Vestibulum consequat mi quis pretium semper. Proin luctus orci ac neque venenatis, quis commodo dolor posuere. Curabitur dignissim sapien quis cursus egestas. Donec blandit auctor arcu, nec pellentesque eros molestie eget. In consectetur aliquam hendrerit. Sed cursus mauris vitae ligula pellentesque, non pellentesque urna aliquet. Fusce placerat mauris enim, nec rutrum purus semper vel. Praesent tincidunt neque eu pellentesque pharetra. Fusce pellentesque est orci."
         )
         self._apply_padding()
