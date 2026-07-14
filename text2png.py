@@ -2,19 +2,108 @@ import sys
 import os
 import subprocess
 import time
+import math
 
 from PyQt6.QtWidgets import (
     QApplication, QMainWindow, QTextEdit, QWidget, QVBoxLayout, QHBoxLayout,
     QToolBar, QFontComboBox, QComboBox, QPushButton, QLabel, QColorDialog,
     QSpinBox, QDoubleSpinBox, QCheckBox, QRadioButton, QButtonGroup,
-    QFileDialog, QMessageBox, QFrame, QSizePolicy
+    QFileDialog, QMessageBox, QFrame, QSizePolicy, QLayout, QLayoutItem
 )
 from PyQt6.QtGui import (
     QFont, QTextCharFormat, QTextBlockFormat, QTextCursor, QColor, QPen,
     QAction, QActionGroup, QPalette, QFontDatabase, QImage, QPainter
 )
-from PyQt6.QtCore import Qt, QCoreApplication, QTimer, QRect
+from PyQt6.QtCore import Qt, QCoreApplication, QTimer, QRect, QSize, QPoint
 from PyQt6.QtGui import QGuiApplication
+
+
+class FlowLayout(QLayout):
+    """Layout che wrappa automaticamente gli item su più righe quando non c'è spazio."""
+    def __init__(self, parent=None, spacing=-1, margin=-1):
+        super().__init__(parent)
+        if margin >= 0:
+            self.setContentsMargins(margin, margin, margin, margin)
+        self._spacing = spacing
+        self._items = []
+
+    def addItem(self, item):
+        self._items.append(item)
+
+    def count(self):
+        return len(self._items)
+
+    def itemAt(self, index):
+        if 0 <= index < len(self._items):
+            return self._items[index]
+        return None
+
+    def takeAt(self, index):
+        if 0 <= index < len(self._items):
+            return self._items.pop(index)
+        return None
+
+    def expandingDirections(self):
+        return Qt.Orientation(0)
+
+    def hasHeightForWidth(self):
+        return True
+
+    def heightForWidth(self, width):
+        return self._do_layout(QRect(0, 0, width, 0), test=True)
+
+    def setGeometry(self, rect):
+        super().setGeometry(rect)
+        self._do_layout(rect, test=False)
+
+    def sizeHint(self):
+        return self.minimumSize()
+
+    def minimumSize(self):
+        size = QSize(0, 0)
+        for item in self._items:
+            size = size.expandedTo(item.minimumSize())
+        margins = self.contentsMargins()
+        size += QSize(margins.left() + margins.right(), margins.top() + margins.bottom())
+        return size
+
+    def _do_layout(self, rect, test):
+        margins = self.contentsMargins()
+        effective = rect.adjusted(margins.left(), margins.top(), -margins.right(), -margins.bottom())
+        x = effective.x()
+        y = effective.y()
+        line_height = 0
+        spacing = self._spacing if self._spacing >= 0 else self.spacing()
+
+        for item in self._items:
+            wid = item.widget()
+            space_x = spacing
+            space_y = spacing
+            if wid:
+                if spacing < 0:
+                    space_x = wid.style().layoutSpacing(
+                        QSizePolicy.ControlType.PushButton, QSizePolicy.ControlType.PushButton,
+                        Qt.Orientation.Horizontal
+                    )
+                    space_y = wid.style().layoutSpacing(
+                        QSizePolicy.ControlType.PushButton, QSizePolicy.ControlType.PushButton,
+                        Qt.Orientation.Vertical
+                    )
+
+            next_x = x + item.sizeHint().width() + space_x
+            if next_x - space_x > effective.right() + 1 and line_height > 0:
+                x = effective.x()
+                y = y + line_height + space_y
+                next_x = x + item.sizeHint().width() + space_x
+                line_height = 0
+
+            if not test:
+                item.setGeometry(QRect(QPoint(x, y), item.sizeHint()))
+
+            x = next_x
+            line_height = max(line_height, item.sizeHint().height())
+
+        return y + line_height - rect.y() + margins.bottom()
 
 
 class TextWindow(QWidget):
@@ -49,7 +138,7 @@ class FontPreviewLabel(QLabel):
         super().__init__("Aa. testo", parent)
         self._font = QFont("Arial", 18)
         self.setFont(self._font)
-        self.setMinimumWidth(80)
+        self.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
 
     def update_font(self, family: str):
         self._font.setFamily(family)
@@ -70,6 +159,7 @@ class SpinMinusPlus(QWidget):
         layout.setSpacing(2)
 
         lbl = QLabel(label)
+        lbl.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         layout.addWidget(lbl)
 
         self.btn_m = QPushButton("-")
@@ -80,7 +170,7 @@ class SpinMinusPlus(QWidget):
         self.combo.setEditable(True)
         self.combo.addItems([str(v) for v in values])
         self.combo.setCurrentText(str(default))
-        self.combo.setFixedWidth(50)
+        self.combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         layout.addWidget(self.combo)
 
         self.btn_p = QPushButton("+")
@@ -187,15 +277,12 @@ class MainWindow(QMainWindow):
         main_layout.addWidget(bottom_bar)
 
     def _build_font_bar(self):
-        bar = QFrame()
-        bar.setFrameShape(QFrame.Shape.StyledPanel)
-        layout = QHBoxLayout(bar)
-        layout.setContentsMargins(4, 2, 4, 2)
-        layout.setSpacing(4)
+        bar = QWidget()
+        layout = FlowLayout(bar, spacing=4, margin=4)
 
         self.font_combo = QFontComboBox()
         self.font_combo.setCurrentFont(QFont("Arial"))
-        self.font_combo.setFixedWidth(200)
+        self.font_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         layout.addWidget(self.font_combo)
 
         self.font_preview = FontPreviewLabel()
@@ -204,64 +291,88 @@ class MainWindow(QMainWindow):
         self.size_ctrl = SpinMinusPlus("Dim:", list(range(10, 81, 5)), 24, 1, 200, 1)
         layout.addWidget(self.size_ctrl)
 
-        layout.addStretch()
         return bar
 
     def _build_effects_bar(self):
-        bar = QFrame()
-        bar.setFrameShape(QFrame.Shape.StyledPanel)
-        layout = QHBoxLayout(bar)
-        layout.setContentsMargins(4, 2, 4, 2)
-        layout.setSpacing(4)
+        bar = QWidget()
+        layout = FlowLayout(bar, spacing=4, margin=4)
 
-        self.btn_bold = QPushButton("BOLD")
+        # Formatting buttons group
+        fmt_group = QWidget()
+        fmt_layout = QHBoxLayout(fmt_group)
+        fmt_layout.setContentsMargins(0, 0, 0, 0)
+        fmt_layout.setSpacing(2)
+
+        self.btn_bold = QPushButton("B")
         self.btn_bold.setCheckable(True)
-        layout.addWidget(self.btn_bold)
+        self.btn_bold.setMinimumWidth(30)
+        fmt_layout.addWidget(self.btn_bold)
 
-        self.btn_italic = QPushButton("ITALIC")
+        self.btn_italic = QPushButton("I")
         self.btn_italic.setCheckable(True)
-        layout.addWidget(self.btn_italic)
+        self.btn_italic.setMinimumWidth(30)
+        fmt_layout.addWidget(self.btn_italic)
 
-        self.btn_underline = QPushButton("UNDERLINE")
+        self.btn_underline = QPushButton("U")
         self.btn_underline.setCheckable(True)
-        layout.addWidget(self.btn_underline)
+        self.btn_underline.setMinimumWidth(30)
+        fmt_layout.addWidget(self.btn_underline)
 
-        self.btn_strike = QPushButton("STRIKETHROUGH")
+        self.btn_strike = QPushButton("S")
         self.btn_strike.setCheckable(True)
-        layout.addWidget(self.btn_strike)
+        self.btn_strike.setMinimumWidth(30)
+        fmt_layout.addWidget(self.btn_strike)
 
-        self.btn_text_color = QPushButton("Colore Testo")
-        layout.addWidget(self.btn_text_color)
-
-        self.btn_highlight = QPushButton("Evidenzia")
-        layout.addWidget(self.btn_highlight)
+        layout.addWidget(fmt_group)
 
         self._add_separator(layout)
 
-        # Outline controls
+        # Color buttons group
+        color_group = QWidget()
+        color_layout = QHBoxLayout(color_group)
+        color_layout.setContentsMargins(0, 0, 0, 0)
+        color_layout.setSpacing(2)
+
+        self.btn_text_color = QPushButton("Text")
+        self.btn_text_color.setMinimumWidth(40)
+        color_layout.addWidget(self.btn_text_color)
+
+        self.btn_highlight = QPushButton("Highlight")
+        self.btn_highlight.setMinimumWidth(60)
+        color_layout.addWidget(self.btn_highlight)
+
+        layout.addWidget(color_group)
+
+        self._add_separator(layout)
+
+        # Outline group
+        outline_group = QWidget()
+        outline_layout = QHBoxLayout(outline_group)
+        outline_layout.setContentsMargins(0, 0, 0, 0)
+        outline_layout.setSpacing(2)
+
         self.chk_outline = QCheckBox("Outline")
-        layout.addWidget(self.chk_outline)
+        outline_layout.addWidget(self.chk_outline)
 
         self.outline_width_spin = QDoubleSpinBox()
         self.outline_width_spin.setRange(0.5, 20.0)
         self.outline_width_spin.setValue(2.0)
         self.outline_width_spin.setSingleStep(0.5)
-        self.outline_width_spin.setFixedWidth(55)
+        self.outline_width_spin.setMinimumWidth(55)
         self.outline_width_spin.setSuffix("px")
-        layout.addWidget(self.outline_width_spin)
+        outline_layout.addWidget(self.outline_width_spin)
 
-        self.btn_outline_color = QPushButton("Colore Outline")
-        layout.addWidget(self.btn_outline_color)
+        self.btn_outline_color = QPushButton("Color")
+        self.btn_outline_color.setMinimumWidth(40)
+        outline_layout.addWidget(self.btn_outline_color)
 
-        layout.addStretch()
+        layout.addWidget(outline_group)
+
         return bar
 
     def _build_layout_bar(self):
-        bar = QFrame()
-        bar.setFrameShape(QFrame.Shape.StyledPanel)
-        layout = QHBoxLayout(bar)
-        layout.setContentsMargins(4, 2, 4, 2)
-        layout.setSpacing(4)
+        bar = QWidget()
+        layout = FlowLayout(bar, spacing=4, margin=4)
 
         self.line_height_ctrl = SpinMinusPlus(
             "Interlinea:", ["15", "50", "75", "100", "125", "150", "175", "200"], 100, 10, 200, 1
@@ -270,8 +381,12 @@ class MainWindow(QMainWindow):
 
         self.align_combo = QComboBox()
         self.align_combo.addItems(["left", "center", "right", "justify"])
-        self.align_combo.setFixedWidth(70)
-        layout.addWidget(QLabel("Allinea:"))
+        self.align_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+        align_label = QLabel("Allinea:")
+        align_label.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+
+        layout.addWidget(align_label)
         layout.addWidget(self.align_combo)
 
         self.pad_x_ctrl = SpinMinusPlus("Pad X:", ["0", "10", "20", "40", "60"], 20, 0, 200, 5)
@@ -280,15 +395,11 @@ class MainWindow(QMainWindow):
         self.pad_y_ctrl = SpinMinusPlus("Pad Y:", ["0", "10", "20", "40", "60"], 20, 0, 200, 5)
         layout.addWidget(self.pad_y_ctrl)
 
-        layout.addStretch()
         return bar
 
     def _build_spacing_bar(self):
-        bar = QFrame()
-        bar.setFrameShape(QFrame.Shape.StyledPanel)
-        layout = QHBoxLayout(bar)
-        layout.setContentsMargins(4, 2, 4, 2)
-        layout.setSpacing(4)
+        bar = QWidget()
+        layout = FlowLayout(bar, spacing=4, margin=4)
 
         self.spacing_ctrl = SpinMinusPlus(
             "Spaziatura:", ["0", "0.2", "0.4", "0.6", "0.8", "1.0"],
@@ -302,15 +413,11 @@ class MainWindow(QMainWindow):
         self.btn_remove_spacing = QPushButton("Rimuovi")
         layout.addWidget(self.btn_remove_spacing)
 
-        layout.addStretch()
         return bar
 
     def _build_bottom_bar(self):
-        bar = QFrame()
-        bar.setFrameShape(QFrame.Shape.StyledPanel)
-        layout = QHBoxLayout(bar)
-        layout.setContentsMargins(4, 2, 4, 2)
-        layout.setSpacing(4)
+        bar = QWidget()
+        layout = FlowLayout(bar, spacing=4, margin=4)
 
         self.bg_transparent = QRadioButton("Trasparente")
         self.bg_transparent.setChecked(True)
@@ -328,13 +435,13 @@ class MainWindow(QMainWindow):
         )
         layout.addWidget(self.btn_esporta)
 
-        layout.addStretch()
         return bar
 
     def _add_separator(self, layout):
         sep = QFrame()
         sep.setFrameShape(QFrame.Shape.VLine)
         sep.setFrameShadow(QFrame.Shadow.Sunken)
+        sep.setFixedHeight(20)
         layout.addWidget(sep)
 
     # ── SIGNALS ───────────────────────────────────────────────
