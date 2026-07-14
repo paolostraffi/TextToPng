@@ -283,13 +283,6 @@ class MainWindow(QMainWindow):
             self._sibling.raise_()
         self.raise_()
 
-    def event(self, e):
-        if e.type() == QEvent.Type.WindowActivate:
-            if self._sibling:
-                self._sibling.raise_()
-            self.raise_()
-        return super().event(e)
-
     def closeEvent(self, e):
         if self._sibling:
             self._sibling._allow_close = True
@@ -382,6 +375,14 @@ class MainWindow(QMainWindow):
         self.btn_strike.setCheckable(True)
         self.btn_strike.setMinimumWidth(30)
         fmt_layout.addWidget(self.btn_strike)
+
+        self.btn_upper = QPushButton("AA")
+        self.btn_upper.setMinimumWidth(30)
+        fmt_layout.addWidget(self.btn_upper)
+
+        self.btn_lower = QPushButton("aa")
+        self.btn_lower.setMinimumWidth(30)
+        fmt_layout.addWidget(self.btn_lower)
 
         layout.addWidget(fmt_group)
 
@@ -525,6 +526,9 @@ class MainWindow(QMainWindow):
         self.btn_underline.clicked.connect(lambda: self._toggle_effect("underline"))
         self.btn_strike.clicked.connect(lambda: self._toggle_effect("strike"))
 
+        self.btn_upper.clicked.connect(lambda: self._change_case("upper"))
+        self.btn_lower.clicked.connect(lambda: self._change_case("lower"))
+
         self.btn_text_color.clicked.connect(self._pick_text_color)
         self.btn_highlight.clicked.connect(self._pick_highlight_color)
 
@@ -591,6 +595,17 @@ class MainWindow(QMainWindow):
             current = cursor.charFormat().fontStrikeOut()
             fmt.setFontStrikeOut(not current)
         cursor.mergeCharFormat(fmt)
+        self.text_window.text_edit.setTextCursor(cursor)
+
+    def _change_case(self, case: str):
+        cursor = self.text_window.text_edit.textCursor()
+        if not cursor.hasSelection():
+            return
+        selected = cursor.selectedText()
+        if case == "upper":
+            cursor.insertText(selected.upper())
+        else:
+            cursor.insertText(selected.lower())
         self.text_window.text_edit.setTextCursor(cursor)
 
     def _pick_text_color(self):
