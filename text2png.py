@@ -17,6 +17,7 @@ from PyQt6.QtGui import (
 )
 from PyQt6.QtCore import Qt, QCoreApplication, QTimer, QRect, QSize, QPoint, QEvent
 from PyQt6.QtGui import QGuiApplication
+import strings as _s
 
 
 class FlowLayout(QLayout):
@@ -148,14 +149,7 @@ class TextWindow(QWidget):
 
     def mousePressEvent(self, e):
         super().mousePressEvent(e)
-        if self._sibling:
-            self._sibling.raise_()
-
-    def event(self, e):
-        if e.type() == QEvent.Type.WindowActivate:
-            if self._sibling:
-                self._sibling.raise_()
-        return super().event(e)
+        self.text_edit.setFocus()
 
 
 class FontPreviewLabel(QLabel):
@@ -184,9 +178,9 @@ class SpinMinusPlus(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(2)
 
-        lbl = QLabel(label)
-        lbl.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
-        layout.addWidget(lbl)
+        self.lbl = QLabel(label)
+        self.lbl.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+        layout.addWidget(self.lbl)
 
         self.btn_m = QPushButton("-")
         self.btn_m.setFixedWidth(24)
@@ -210,6 +204,9 @@ class SpinMinusPlus(QWidget):
 
     def set_callback(self, fn):
         self._callback = fn
+
+    def set_label(self, text):
+        self.lbl.setText(text)
 
     def value(self):
         try:
@@ -270,18 +267,24 @@ class MainWindow(QMainWindow):
         self.text_window = TextWindow()
         self.text_window._sibling = self
         self._sibling = self.text_window
-        self.text_window.show()
+
+        self.setParent(self.text_window)
+        self.setWindowFlags(
+            Qt.WindowType.Tool
+            | Qt.WindowType.WindowDoesNotAcceptFocus
+        )
 
         self._build_ui()
         self._connect_signals()
         self._load_initial_text()
         self._update_format_from_cursor()
 
+        self.text_window.show()
+        self.show()
+
     def mousePressEvent(self, e):
         super().mousePressEvent(e)
-        if self._sibling:
-            self._sibling.raise_()
-        self.raise_()
+        self._sibling.text_edit.setFocus()
 
     def closeEvent(self, e):
         if self._sibling:
@@ -299,6 +302,27 @@ class MainWindow(QMainWindow):
                 else:
                     self._sibling.showNormal()
         super().changeEvent(e)
+
+    def _on_language_changed(self):
+        code = self.lang_combo.currentData()
+        _s.set_language(code)
+        self._retranslate_ui()
+
+    def _retranslate_ui(self):
+        self.bg_transparent.setText(_s.tr("trasparente"))
+        self.bg_color.setText(_s.tr("colore_sfondo"))
+        self.btn_scegli_sfondo.setText(_s.tr("scegli_sfondo"))
+        self.btn_salva.setText(_s.tr("salva"))
+        self.btn_carica.setText(_s.tr("carica"))
+        self.btn_esporta.setText(_s.tr("esporta_png"))
+        self.btn_apply_spacing.setText(_s.tr("applica"))
+        self.btn_remove_spacing.setText(_s.tr("rimuovi"))
+        self.size_ctrl.set_label(_s.tr("dim"))
+        self.line_height_ctrl.set_label(_s.tr("interlinea"))
+        self.spacing_ctrl.set_label(_s.tr("spaziatura"))
+        self.pad_x_ctrl.set_label(_s.tr("pad_x"))
+        self.pad_y_ctrl.set_label(_s.tr("pad_y"))
+        self.align_label.setText(_s.tr("allinea"))
 
     # ── UI BUILD ──────────────────────────────────────────────
 
@@ -341,8 +365,16 @@ class MainWindow(QMainWindow):
         self.font_preview = FontPreviewLabel()
         layout.addWidget(self.font_preview)
 
-        self.size_ctrl = SpinMinusPlus("Dim:", list(range(10, 81, 5)), 24, 1, 200, 1)
+        self.size_ctrl = SpinMinusPlus(_s.tr("dim"), list(range(10, 81, 5)), 24, 1, 200, 1)
         layout.addWidget(self.size_ctrl)
+
+        self.lang_combo = QComboBox()
+        for code, name in _s.LANG_NAMES.items():
+            self.lang_combo.addItem(name, code)
+        self.lang_combo.setCurrentText(_s.LANG_NAMES[_s._current_lang])
+        self.lang_combo.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+        self.lang_combo.currentIndexChanged.connect(self._on_language_changed)
+        layout.addWidget(self.lang_combo)
 
         return bar
 
@@ -436,7 +468,7 @@ class MainWindow(QMainWindow):
         layout = FlowLayout(bar, spacing=4, margin=4)
 
         self.line_height_ctrl = SpinMinusPlus(
-            "Interlinea:", ["15", "50", "75", "100", "125", "150", "175", "200"], 100, 10, 200, 1
+            _s.tr("interlinea"), ["15", "50", "75", "100", "125", "150", "175", "200"], 100, 10, 200, 1
         )
         layout.addWidget(self.line_height_ctrl)
 
@@ -444,16 +476,16 @@ class MainWindow(QMainWindow):
         self.align_combo.addItems(["left", "center", "right", "justify"])
         self.align_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
-        align_label = QLabel("Allinea:")
-        align_label.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+        self.align_label = QLabel(_s.tr("allinea"))
+        self.align_label.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
 
-        layout.addWidget(align_label)
+        layout.addWidget(self.align_label)
         layout.addWidget(self.align_combo)
 
-        self.pad_x_ctrl = SpinMinusPlus("Pad X:", ["0", "10", "20", "40", "60"], 20, 0, 200, 5)
+        self.pad_x_ctrl = SpinMinusPlus(_s.tr("pad_x"), ["0", "10", "20", "40", "60"], 20, 0, 200, 5)
         layout.addWidget(self.pad_x_ctrl)
 
-        self.pad_y_ctrl = SpinMinusPlus("Pad Y:", ["0", "10", "20", "40", "60"], 20, 0, 200, 5)
+        self.pad_y_ctrl = SpinMinusPlus(_s.tr("pad_y"), ["0", "10", "20", "40", "60"], 20, 0, 200, 5)
         layout.addWidget(self.pad_y_ctrl)
 
         return bar
@@ -463,15 +495,15 @@ class MainWindow(QMainWindow):
         layout = FlowLayout(bar, spacing=4, margin=4)
 
         self.spacing_ctrl = SpinMinusPlus(
-            "Spaziatura:", ["0", "0.2", "0.4", "0.6", "0.8", "1.0"],
+            _s.tr("spaziatura"), ["0", "0.2", "0.4", "0.6", "0.8", "1.0"],
             0, 0, 20, 0.2
         )
         layout.addWidget(self.spacing_ctrl)
 
-        self.btn_apply_spacing = QPushButton("Applica")
+        self.btn_apply_spacing = QPushButton(_s.tr("applica"))
         layout.addWidget(self.btn_apply_spacing)
 
-        self.btn_remove_spacing = QPushButton("Rimuovi")
+        self.btn_remove_spacing = QPushButton(_s.tr("rimuovi"))
         layout.addWidget(self.btn_remove_spacing)
 
         return bar
@@ -480,27 +512,27 @@ class MainWindow(QMainWindow):
         bar = QWidget()
         layout = FlowLayout(bar, spacing=4, margin=4)
 
-        self.bg_transparent = QRadioButton("Trasparente")
+        self.bg_transparent = QRadioButton(_s.tr("trasparente"))
         self.bg_transparent.setChecked(True)
         layout.addWidget(self.bg_transparent)
 
-        self.bg_color = QRadioButton("Colore Sfondo:")
+        self.bg_color = QRadioButton(_s.tr("colore_sfondo"))
         layout.addWidget(self.bg_color)
 
-        self.btn_scegli_sfondo = QPushButton("Scegli Sfondo")
+        self.btn_scegli_sfondo = QPushButton(_s.tr("scegli_sfondo"))
         layout.addWidget(self.btn_scegli_sfondo)
 
         self._add_separator(layout)
 
-        self.btn_salva = QPushButton("Salva")
+        self.btn_salva = QPushButton(_s.tr("salva"))
         layout.addWidget(self.btn_salva)
 
-        self.btn_carica = QPushButton("Carica")
+        self.btn_carica = QPushButton(_s.tr("carica"))
         layout.addWidget(self.btn_carica)
 
         self._add_separator(layout)
 
-        self.btn_esporta = QPushButton("Esporta PNG")
+        self.btn_esporta = QPushButton(_s.tr("esporta_png"))
         self.btn_esporta.setStyleSheet(
             "QPushButton { background-color: #0078D4; color: white; font-weight: bold; padding: 4px 12px; }"
         )
@@ -609,7 +641,7 @@ class MainWindow(QMainWindow):
         self.text_window.text_edit.setTextCursor(cursor)
 
     def _pick_text_color(self):
-        c = QColorDialog.getColor(self.cfg["fg"], self, "Colore del Testo")
+        c = QColorDialog.getColor(self.cfg["fg"], self, _s.tr("colore_testo"))
         if c.isValid():
             self.cfg["fg"] = c
             cursor = self.text_window.text_edit.textCursor()
@@ -620,7 +652,7 @@ class MainWindow(QMainWindow):
                 self.text_window.text_edit.setTextCursor(cursor)
 
     def _pick_highlight_color(self):
-        c = QColorDialog.getColor(self.cfg["highlight_bg"], self, "Colore Evidenziazione")
+        c = QColorDialog.getColor(self.cfg["highlight_bg"], self, _s.tr("colore_evidenziazione"))
         if c.isValid():
             self.cfg["highlight_bg"] = c
             cursor = self.text_window.text_edit.textCursor()
@@ -649,7 +681,7 @@ class MainWindow(QMainWindow):
         self.text_window.text_edit.setTextCursor(cursor)
 
     def _pick_outline_color(self):
-        c = QColorDialog.getColor(self.cfg["outline_color"], self, "Colore Outline")
+        c = QColorDialog.getColor(self.cfg["outline_color"], self, _s.tr("colore_outline"))
         if c.isValid():
             self.cfg["outline_color"] = c
             if self.chk_outline.isChecked():
@@ -760,7 +792,7 @@ class MainWindow(QMainWindow):
             self.text_window.text_edit.setStyleSheet(f"background-color: {c.name()};")
 
     def _pick_png_bg(self):
-        c = QColorDialog.getColor(self.cfg["png_bg"], self, "Sfondo del PNG")
+        c = QColorDialog.getColor(self.cfg["png_bg"], self, _s.tr("sfondo_png"))
         if c.isValid():
             self.cfg["png_bg"] = c
             self.bg_color.setChecked(True)
@@ -770,7 +802,7 @@ class MainWindow(QMainWindow):
 
     def _save_project(self):
         path, _ = QFileDialog.getSaveFileName(
-            self, "Salva Progetto", "", "JSON (*.json)"
+            self, _s.tr("salva_progetto"), "", "JSON (*.json)"
         )
         if not path:
             return
@@ -809,11 +841,11 @@ class MainWindow(QMainWindow):
             with open(path, "w", encoding="utf-8") as f:
                 json.dump(data, f, ensure_ascii=False, indent=2)
         except Exception as e:
-            QMessageBox.critical(self, "Errore", f"Impossibile salvare:\n{e}")
+            QMessageBox.critical(self, _s.tr("errore"), _s.tr("impossibile_salvare") + f"\n{e}")
 
     def _load_project(self):
         path, _ = QFileDialog.getOpenFileName(
-            self, "Carica Progetto", "", "JSON (*.json)"
+            self, _s.tr("carica_progetto"), "", "JSON (*.json)"
         )
         if not path:
             return
@@ -821,7 +853,7 @@ class MainWindow(QMainWindow):
             with open(path, "r", encoding="utf-8") as f:
                 data = json.load(f)
         except Exception as e:
-            QMessageBox.critical(self, "Errore", f"Impossibile leggere il file:\n{e}")
+            QMessageBox.critical(self, _s.tr("errore"), _s.tr("impossibile_leggere") + f"\n{e}")
             return
         self.text_window.text_edit.document().setHtml(data["document"]["html"])
         self._apply_format_overrides(data["document"].get("format_overrides", []))
@@ -896,7 +928,7 @@ class MainWindow(QMainWindow):
                 img_output = self._render_with_bg()
 
             path, _ = QFileDialog.getSaveFileName(
-                self, "Salva PNG", "", "PNG (*.png)"
+                self, _s.tr("salva_png"), "", "PNG (*.png)"
             )
             if path:
                 if img_output.format() != QImage.Format.Format_ARGB32:
@@ -904,7 +936,7 @@ class MainWindow(QMainWindow):
                 img_output.save(path, "PNG")
                 self._open_file(path)
         except Exception as e:
-            QMessageBox.critical(self, "Errore", f"Impossibile esportare:\n{e}")
+            QMessageBox.critical(self, _s.tr("errore"), _s.tr("impossibile_salvare") + f"\n{e}")
 
     def _render_transparent(self):
         doc = self.text_window.text_edit.document()
@@ -966,8 +998,8 @@ class MainWindow(QMainWindow):
                 subprocess.Popen(["xdg-open", path])
         except Exception:
             QMessageBox.warning(
-                self, "Avviso",
-                f"File salvato in:\n{path}\n\nImpossibile aprirlo automaticamente."
+                self, _s.tr("avviso"),
+                _s.tr("file_salvato", path=path)
             )
 
     def _load_initial_text(self):
