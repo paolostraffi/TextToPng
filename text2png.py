@@ -13,7 +13,7 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtGui import (
     QFont, QTextCharFormat, QTextBlockFormat, QTextCursor, QColor, QPen,
-    QAction, QActionGroup, QPalette, QFontDatabase, QImage, QPainter
+    QAction, QActionGroup, QPalette, QFontDatabase, QImage, QPainter, QPixmap, QIcon
 )
 from PyQt6.QtCore import Qt, QCoreApplication, QTimer, QRect, QSize, QPoint, QEvent
 from PyQt6.QtGui import QGuiApplication
@@ -324,6 +324,20 @@ class MainWindow(QMainWindow):
         self.pad_y_ctrl.set_label(_s.tr("pad_y"))
         self.align_label.setText(_s.tr("allinea"))
 
+    def _make_color_icon(self, color, size=16):
+        pixmap = QPixmap(size, size)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pixmap)
+        p.setPen(QPen(Qt.GlobalColor.black, 1))
+        p.setBrush(color)
+        p.drawRect(1, 1, size - 2, size - 2)
+        p.end()
+        return QIcon(pixmap)
+
+    def _update_color_button(self, btn, color):
+        btn.setIcon(self._make_color_icon(color))
+        btn.setIconSize(btn.sizeHint())
+
     # ── UI BUILD ──────────────────────────────────────────────
 
     def _build_ui(self):
@@ -428,10 +442,12 @@ class MainWindow(QMainWindow):
 
         self.btn_text_color = QPushButton("Text")
         self.btn_text_color.setMinimumWidth(40)
+        self._update_color_button(self.btn_text_color, self.cfg["fg"])
         color_layout.addWidget(self.btn_text_color)
 
         self.btn_highlight = QPushButton("Highlight")
         self.btn_highlight.setMinimumWidth(60)
+        self._update_color_button(self.btn_highlight, self.cfg["highlight_bg"])
         color_layout.addWidget(self.btn_highlight)
 
         layout.addWidget(color_group)
@@ -457,6 +473,7 @@ class MainWindow(QMainWindow):
 
         self.btn_outline_color = QPushButton("Color")
         self.btn_outline_color.setMinimumWidth(40)
+        self._update_color_button(self.btn_outline_color, self.cfg["outline_color"])
         outline_layout.addWidget(self.btn_outline_color)
 
         layout.addWidget(outline_group)
@@ -520,6 +537,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.bg_color)
 
         self.btn_scegli_sfondo = QPushButton(_s.tr("scegli_sfondo"))
+        self._update_color_button(self.btn_scegli_sfondo, self.cfg["png_bg"])
         layout.addWidget(self.btn_scegli_sfondo)
 
         self._add_separator(layout)
@@ -644,6 +662,7 @@ class MainWindow(QMainWindow):
         c = QColorDialog.getColor(self.cfg["fg"], self, _s.tr("colore_testo"))
         if c.isValid():
             self.cfg["fg"] = c
+            self._update_color_button(self.btn_text_color, c)
             cursor = self.text_window.text_edit.textCursor()
             if cursor.hasSelection():
                 fmt = QTextCharFormat()
@@ -655,6 +674,7 @@ class MainWindow(QMainWindow):
         c = QColorDialog.getColor(self.cfg["highlight_bg"], self, _s.tr("colore_evidenziazione"))
         if c.isValid():
             self.cfg["highlight_bg"] = c
+            self._update_color_button(self.btn_highlight, c)
             cursor = self.text_window.text_edit.textCursor()
             if cursor.hasSelection():
                 fmt = QTextCharFormat()
@@ -684,6 +704,7 @@ class MainWindow(QMainWindow):
         c = QColorDialog.getColor(self.cfg["outline_color"], self, _s.tr("colore_outline"))
         if c.isValid():
             self.cfg["outline_color"] = c
+            self._update_color_button(self.btn_outline_color, c)
             if self.chk_outline.isChecked():
                 self._apply_outline()
 
@@ -795,6 +816,7 @@ class MainWindow(QMainWindow):
         c = QColorDialog.getColor(self.cfg["png_bg"], self, _s.tr("sfondo_png"))
         if c.isValid():
             self.cfg["png_bg"] = c
+            self._update_color_button(self.btn_scegli_sfondo, c)
             self.bg_color.setChecked(True)
             self.text_window.text_edit.setStyleSheet(f"background-color: {c.name()};")
 
@@ -870,6 +892,7 @@ class MainWindow(QMainWindow):
             bg_color = QColor(settings.get("bg_color", "#ffffff"))
             self.cfg["png_bg"] = bg_color
             self.bg_color.setChecked(True)
+            self._update_color_button(self.btn_scegli_sfondo, bg_color)
             self.text_window.text_edit.setStyleSheet(f"background-color: {bg_color.name()};")
         else:
             self.bg_transparent.setChecked(True)
