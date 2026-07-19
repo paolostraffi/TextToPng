@@ -312,9 +312,9 @@ class MainWindow(QMainWindow):
         self.bg_transparent.setText(_s.tr("trasparente"))
         self.bg_color.setText(_s.tr("colore_sfondo"))
         self.btn_scegli_sfondo.setText(_s.tr("scegli_sfondo"))
-        self.btn_salva.setText(_s.tr("salva"))
-        self.btn_carica.setText(_s.tr("carica"))
-        self.btn_esporta.setText(_s.tr("esporta_png"))
+        self.btn_salva.setText(_s.tr("salva_json"))
+        self.btn_carica.setText(_s.tr("carica_json"))
+        self.btn_esporta.setText(_s.tr("esporta_png_btn"))
         self.btn_apply_spacing.setText(_s.tr("applica"))
         self.btn_remove_spacing.setText(_s.tr("rimuovi"))
         self.size_ctrl.set_label(_s.tr("dim"))
@@ -336,7 +336,47 @@ class MainWindow(QMainWindow):
 
     def _update_color_button(self, btn, color):
         btn.setIcon(self._make_color_icon(color))
-        btn.setIconSize(btn.sizeHint())
+        btn.setIconSize(QSize(16, 16))
+
+    def _make_save_icon(self, size=16):
+        pixmap = QPixmap(size, size)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pixmap)
+        p.setPen(QPen(Qt.GlobalColor.black, 1))
+        p.setBrush(Qt.GlobalColor.white)
+        p.drawRect(2, 1, size - 5, size - 2)
+        p.setBrush(Qt.GlobalColor.black)
+        p.drawRect(size // 2 - 1, 1, 3, 4)
+        p.drawRect(4, size - 6, size - 8, 3)
+        p.end()
+        return QIcon(pixmap)
+
+    def _make_load_icon(self, size=16):
+        pixmap = QPixmap(size, size)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pixmap)
+        p.setPen(QPen(Qt.GlobalColor.black, 1))
+        p.setBrush(Qt.GlobalColor.white)
+        p.drawRect(1, 4, size - 2, size - 5)
+        p.setBrush(Qt.GlobalColor.white)
+        p.drawRect(1, 2, 6, 3)
+        p.end()
+        return QIcon(pixmap)
+
+    def _make_export_icon(self, size=16):
+        pixmap = QPixmap(size, size)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pixmap)
+        p.setPen(QPen(Qt.GlobalColor.black, 1))
+        p.setBrush(Qt.GlobalColor.white)
+        p.drawRect(1, 1, size - 2, size - 2)
+        p.setBrush(Qt.GlobalColor.green)
+        p.drawEllipse(5, 5, 3, 3)
+        p.setBrush(Qt.GlobalColor.blue)
+        points = [QPoint(1, size - 2), QPoint(5, 9), QPoint(9, size - 2)]
+        p.drawPolygon(*points)
+        p.end()
+        return QIcon(pixmap)
 
     # ── UI BUILD ──────────────────────────────────────────────
 
@@ -405,29 +445,35 @@ class MainWindow(QMainWindow):
         self.btn_bold = QPushButton("B")
         self.btn_bold.setCheckable(True)
         self.btn_bold.setMinimumWidth(30)
+        self.btn_bold.setStyleSheet("font-weight: bold;")
         fmt_layout.addWidget(self.btn_bold)
 
         self.btn_italic = QPushButton("I")
         self.btn_italic.setCheckable(True)
         self.btn_italic.setMinimumWidth(30)
+        self.btn_italic.setStyleSheet("font-style: italic;")
         fmt_layout.addWidget(self.btn_italic)
 
         self.btn_underline = QPushButton("U")
         self.btn_underline.setCheckable(True)
         self.btn_underline.setMinimumWidth(30)
+        self.btn_underline.setStyleSheet("text-decoration: underline;")
         fmt_layout.addWidget(self.btn_underline)
 
         self.btn_strike = QPushButton("S")
         self.btn_strike.setCheckable(True)
         self.btn_strike.setMinimumWidth(30)
+        self.btn_strike.setStyleSheet("text-decoration: line-through;")
         fmt_layout.addWidget(self.btn_strike)
 
         self.btn_upper = QPushButton("AA")
         self.btn_upper.setMinimumWidth(30)
+        self.btn_upper.setStyleSheet("font-weight: bold; font-size: 14px;")
         fmt_layout.addWidget(self.btn_upper)
 
         self.btn_lower = QPushButton("aa")
         self.btn_lower.setMinimumWidth(30)
+        self.btn_lower.setStyleSheet("font-weight: bold; font-size: 14px;")
         fmt_layout.addWidget(self.btn_lower)
 
         layout.addWidget(fmt_group)
@@ -527,34 +573,45 @@ class MainWindow(QMainWindow):
 
     def _build_bottom_bar(self):
         bar = QWidget()
-        layout = FlowLayout(bar, spacing=4, margin=4)
+        main_layout = QVBoxLayout(bar)
+        main_layout.setContentsMargins(4, 4, 4, 4)
+        main_layout.setSpacing(2)
+
+        row1 = QWidget()
+        layout1 = FlowLayout(row1, spacing=4, margin=0)
 
         self.bg_transparent = QRadioButton(_s.tr("trasparente"))
         self.bg_transparent.setChecked(True)
-        layout.addWidget(self.bg_transparent)
+        layout1.addWidget(self.bg_transparent)
 
         self.bg_color = QRadioButton(_s.tr("colore_sfondo"))
-        layout.addWidget(self.bg_color)
+        layout1.addWidget(self.bg_color)
 
         self.btn_scegli_sfondo = QPushButton(_s.tr("scegli_sfondo"))
         self._update_color_button(self.btn_scegli_sfondo, self.cfg["png_bg"])
-        layout.addWidget(self.btn_scegli_sfondo)
+        layout1.addWidget(self.btn_scegli_sfondo)
 
-        self._add_separator(layout)
+        main_layout.addWidget(row1)
 
-        self.btn_salva = QPushButton(_s.tr("salva"))
-        layout.addWidget(self.btn_salva)
+        row2 = QWidget()
+        layout2 = FlowLayout(row2, spacing=4, margin=0)
 
-        self.btn_carica = QPushButton(_s.tr("carica"))
-        layout.addWidget(self.btn_carica)
+        self.btn_salva = QPushButton(_s.tr("salva_json"))
+        self.btn_salva.setIcon(self._make_save_icon())
+        layout2.addWidget(self.btn_salva)
 
-        self._add_separator(layout)
+        self.btn_carica = QPushButton(_s.tr("carica_json"))
+        self.btn_carica.setIcon(self._make_load_icon())
+        layout2.addWidget(self.btn_carica)
 
-        self.btn_esporta = QPushButton(_s.tr("esporta_png"))
+        self.btn_esporta = QPushButton(_s.tr("esporta_png_btn"))
+        self.btn_esporta.setIcon(self._make_export_icon())
         self.btn_esporta.setStyleSheet(
             "QPushButton { background-color: #0078D4; color: white; font-weight: bold; padding: 4px 12px; }"
         )
-        layout.addWidget(self.btn_esporta)
+        layout2.addWidget(self.btn_esporta)
+
+        main_layout.addWidget(row2)
 
         return bar
 
