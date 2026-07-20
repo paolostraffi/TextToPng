@@ -897,17 +897,32 @@ class MainWindow(QMainWindow):
                     fmt = fragment.charFormat()
                     start = fragment.position()
                     length = fragment.length()
+                    entry = {"start": start, "end": start + length}
+
+                    font = fmt.font()
+                    entry["font_family"] = font.family()
+                    entry["font_size"] = font.pointSize()
+                    entry["bold"] = font.bold()
+                    entry["italic"] = font.italic()
+                    entry["underline"] = font.underline()
+                    entry["strike"] = font.strikeOut()
+
+                    fg = fmt.foreground().color()
+                    entry["foreground"] = fg.name()
+                    if fmt.hasProperty(QTextCharFormat.Property.BackgroundBrush):
+                        entry["background"] = fmt.background().color().name()
+
                     has_outline = fmt.hasProperty(QTextCharFormat.Property.TextOutline) and fmt.textOutline().style() != Qt.PenStyle.NoPen
+                    if has_outline:
+                        pen = fmt.textOutline()
+                        entry["outline_color"] = pen.color().name()
+                        entry["outline_width"] = pen.widthF()
+
                     has_spacing = fmt.hasProperty(QTextCharFormat.Property.FontLetterSpacing) and abs(fmt.fontLetterSpacing() - 100) > 0.1
-                    if has_outline or has_spacing:
-                        entry = {"start": start, "end": start + length}
-                        if has_outline:
-                            pen = fmt.textOutline()
-                            entry["outline_color"] = pen.color().name()
-                            entry["outline_width"] = pen.widthF()
-                        if has_spacing:
-                            entry["letter_spacing"] = round((fmt.fontLetterSpacing() - 100) / 100, 2)
-                        overrides.append(entry)
+                    if has_spacing:
+                        entry["letter_spacing"] = round((fmt.fontLetterSpacing() - 100) / 100, 2)
+
+                    overrides.append(entry)
                 it += 1
             block = block.next()
         return overrides
@@ -915,9 +930,33 @@ class MainWindow(QMainWindow):
     def _apply_format_overrides(self, overrides):
         cursor = self.text_window.text_edit.textCursor()
         for entry in overrides:
-            cursor.setPosition(entry["start"])
-            cursor.setPosition(entry["end"], QTextCursor.MoveMode.KeepAnchor)
+            start = entry["start"]
+            end = min(entry["end"], cursor.document().characterCount() - 1)
+            if start < 0 or start >= end:
+                continue
+            cursor.setPosition(start)
+            cursor.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
             fmt = QTextCharFormat()
+            if "font_family" in entry:
+                fmt.setFontFamily(entry["font_family"])
+            if "font_size" in entry and entry["font_size"] > 0:
+                fmt.setFontPointSize(entry["font_size"])
+            if "bold" in entry:
+                fmt.setFontWeight(QFont.Weight.Bold if entry["bold"] else QFont.Weight.Normal)
+            if "italic" in entry:
+                fmt.setFontItalic(entry["italic"])
+            if "underline" in entry:
+                fmt.setFontUnderline(entry["underline"])
+            if "strike" in entry:
+                fmt.setFontStrikeOut(entry["strike"])
+            if "foreground" in entry:
+                c = QColor(entry["foreground"])
+                if c.isValid():
+                    fmt.setForeground(c)
+            if "background" in entry and entry.get("background"):
+                c = QColor(entry["background"])
+                if c.isValid():
+                    fmt.setBackground(c)
             if "outline_color" in entry:
                 pen = QPen(QColor(entry["outline_color"]), entry["outline_width"])
                 pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
@@ -954,6 +993,7 @@ class MainWindow(QMainWindow):
         if not path.lower().endswith(".json"):
             path += ".json"
         doc = self.text_window.text_edit.document()
+        default_font = doc.defaultFont()
         block = doc.firstBlock()
         block_fmt = block.blockFormat()
         align_val = block_fmt.alignment()
@@ -968,9 +1008,13 @@ class MainWindow(QMainWindow):
         alignment = align_map.get(align_val, "left")
         line_height = int(block_fmt.lineHeight())
         data = {
-            "version": 1,
+            "version": 2,
             "document": {
-                "html": doc.toHtml(),
+                "plain_text": doc.toPlainText(),
+                "default_font": {
+                    "family": default_font.family(),
+                    "size": default_font.pointSize(),
+                },
                 "format_overrides": self._extract_format_overrides(),
             },
             "settings": {
@@ -1000,8 +1044,25 @@ class MainWindow(QMainWindow):
         except Exception as e:
             QMessageBox.critical(self, _s.tr("errore"), _s.tr("impossibile_leggere") + f"\n{e}")
             return
-        self.text_window.text_edit.document().setHtml(data["document"]["html"])
-        self._apply_format_overrides(data["document"].get("format_overrides", []))
+        self._in_format_change = True
+
+        doc = self.text_window.text_edit.document()
+        doc_data = data["document"]
+
+        if "html" in doc_data:
+            doc.setHtml(doc_data["html"])
+        else:
+            def_font_data = doc_data.get("default_font", {})
+            default_font = QFont(
+                def_font_data.get("family", "Arial"),
+                def_font_data.get("size", 24)
+            )
+            doc.setDefaultFont(default_font)
+            self.text_window.text_edit.setFont(default_font)
+            doc.setPlainText(doc_data.get("plain_text", ""))
+
+        self._apply_format_overrides(doc_data.get("format_overrides", []))
+
         settings = data.get("settings", {})
         self.line_height_ctrl.set_value(settings.get("line_height", 100))
         self._apply_line_height()
@@ -1023,6 +1084,13 @@ class MainWindow(QMainWindow):
             self.bg_transparent.setChecked(True)
             self.text_window.text_edit.setStyleSheet("background-color: white;")
 
+        self._in_format_change = False
+
+        cursor = self.text_window.text_edit.textCursor()
+        cursor.movePosition(QTextCursor.MoveOperation.Start)
+        self.text_window.text_edit.setTextCursor(cursor)
+        self._update_format_from_cursor()
+
     # ── CURSOR / SELECTION ────────────────────────────────────
 
     def _on_cursor_moved(self):
@@ -1036,33 +1104,32 @@ class MainWindow(QMainWindow):
             return
         self._in_format_change = True
         cursor = self.text_window.text_edit.textCursor()
-        if cursor.hasSelection():
-            fmt = cursor.charFormat()
-            self.btn_bold.setChecked(fmt.fontWeight() >= QFont.Weight.Bold)
-            self.btn_italic.setChecked(fmt.fontItalic())
-            self.btn_underline.setChecked(fmt.fontUnderline())
-            self.btn_strike.setChecked(fmt.fontStrikeOut())
+        fmt = cursor.charFormat()
+        self.btn_bold.setChecked(fmt.fontWeight() >= QFont.Weight.Bold)
+        self.btn_italic.setChecked(fmt.fontItalic())
+        self.btn_underline.setChecked(fmt.fontUnderline())
+        self.btn_strike.setChecked(fmt.fontStrikeOut())
 
-            outline_pen = fmt.textOutline()
-            has_outline = outline_pen.style() != Qt.PenStyle.NoPen
-            self.chk_outline.blockSignals(True)
-            self.chk_outline.setChecked(has_outline)
-            self.chk_outline.blockSignals(False)
-            if has_outline:
-                self.cfg["outline_color"] = outline_pen.color()
-                self.outline_width_spin.blockSignals(True)
-                self.outline_width_spin.setValue(outline_pen.widthF())
-                self.outline_width_spin.blockSignals(False)
+        outline_pen = fmt.textOutline()
+        has_outline = outline_pen.style() != Qt.PenStyle.NoPen
+        self.chk_outline.blockSignals(True)
+        self.chk_outline.setChecked(has_outline)
+        self.chk_outline.blockSignals(False)
+        if has_outline:
+            self.cfg["outline_color"] = outline_pen.color()
+            self.outline_width_spin.blockSignals(True)
+            self.outline_width_spin.setValue(outline_pen.widthF())
+            self.outline_width_spin.blockSignals(False)
 
-            if fmt.font().family():
-                self.font_combo.blockSignals(True)
-                self.font_combo.setCurrentFont(fmt.font())
-                self.font_combo.blockSignals(False)
-                self.font_preview.update_font(fmt.font().family())
-            if fmt.fontPointSize() > 0:
-                self.size_ctrl.combo.blockSignals(True)
-                self.size_ctrl.set_value(fmt.fontPointSize())
-                self.size_ctrl.combo.blockSignals(False)
+        if fmt.font().family():
+            self.font_combo.blockSignals(True)
+            self.font_combo.setCurrentFont(fmt.font())
+            self.font_combo.blockSignals(False)
+            self.font_preview.update_font(fmt.font().family())
+        if fmt.fontPointSize() > 0:
+            self.size_ctrl.combo.blockSignals(True)
+            self.size_ctrl.set_value(fmt.fontPointSize())
+            self.size_ctrl.combo.blockSignals(False)
         self._in_format_change = False
 
     # ── EXPORT ────────────────────────────────────────────────
