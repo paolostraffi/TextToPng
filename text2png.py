@@ -331,8 +331,6 @@ class MainWindow(QMainWindow):
         self.btn_highlight.setText(_s.tr("btn_evidenziazione"))
         self.chk_outline.setText(_s.tr("chk_outline"))
         self.btn_outline_color.setText(_s.tr("btn_colore_contorno"))
-        self.btn_apply_spacing.setText(_s.tr("applica"))
-        self.btn_remove_spacing.setText(_s.tr("rimuovi"))
         self.size_ctrl.set_label(_s.tr("dim"))
         self.line_height_ctrl.set_label(_s.tr("interlinea"))
         self.spacing_ctrl.set_label(_s.tr("spaziatura"))
@@ -619,16 +617,11 @@ class MainWindow(QMainWindow):
         self._add_separator(layout)
 
         self.spacing_ctrl = SpinMinusPlus(
-            _s.tr("spaziatura"), ["0", "0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9", "1.0"],
-            0, 0, 20, 0.2
+            _s.tr("spaziatura"),
+            ["-0.5", "-0.3", "-0.1", "0", "0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9", "1.0"],
+            0, -1.0, 20, 0.1
         )
         layout.addWidget(self.spacing_ctrl)
-
-        self.btn_apply_spacing = QPushButton(_s.tr("applica"))
-        layout.addWidget(self.btn_apply_spacing)
-
-        self.btn_remove_spacing = QPushButton(_s.tr("rimuovi"))
-        layout.addWidget(self.btn_remove_spacing)
 
         return bar
 
@@ -714,9 +707,7 @@ class MainWindow(QMainWindow):
         self.pad_x_ctrl.set_callback(self._apply_padding)
         self.pad_y_ctrl.set_callback(self._apply_padding)
 
-        self.spacing_ctrl.set_callback(lambda: None)
-        self.btn_apply_spacing.clicked.connect(self._apply_spacing)
-        self.btn_remove_spacing.clicked.connect(self._remove_spacing)
+        self.spacing_ctrl.set_callback(self._apply_spacing)
 
         self.bg_transparent.toggled.connect(self._toggle_bg_mode)
         self.bg_color.toggled.connect(self._toggle_bg_mode)
@@ -865,21 +856,14 @@ class MainWindow(QMainWindow):
     # ── SPACING ───────────────────────────────────────────────
 
     def _apply_spacing(self):
+        if self._in_format_change:
+            return
         cursor = self.text_window.text_edit.textCursor()
         if not cursor.hasSelection():
             return
         spacing_pct = self.spacing_ctrl.value() * 100 + 100
         fmt = QTextCharFormat()
         fmt.setFontLetterSpacing(spacing_pct)
-        cursor.mergeCharFormat(fmt)
-        self.text_window.text_edit.setTextCursor(cursor)
-
-    def _remove_spacing(self):
-        cursor = self.text_window.text_edit.textCursor()
-        if not cursor.hasSelection():
-            return
-        fmt = QTextCharFormat()
-        fmt.setFontLetterSpacing(100)
         cursor.mergeCharFormat(fmt)
         self.text_window.text_edit.setTextCursor(cursor)
 
@@ -1049,7 +1033,9 @@ class MainWindow(QMainWindow):
         doc = self.text_window.text_edit.document()
         doc_data = data["document"]
 
+        te = self.text_window.text_edit
         if "html" in doc_data:
+            te.setCurrentCharFormat(QTextCharFormat())
             doc.setHtml(doc_data["html"])
         else:
             def_font_data = doc_data.get("default_font", {})
@@ -1058,7 +1044,8 @@ class MainWindow(QMainWindow):
                 def_font_data.get("size", 24)
             )
             doc.setDefaultFont(default_font)
-            self.text_window.text_edit.setFont(default_font)
+            te.setFont(default_font)
+            te.setCurrentCharFormat(QTextCharFormat())
             doc.setPlainText(doc_data.get("plain_text", ""))
 
         self._apply_format_overrides(doc_data.get("format_overrides", []))
@@ -1130,6 +1117,16 @@ class MainWindow(QMainWindow):
             self.size_ctrl.combo.blockSignals(True)
             self.size_ctrl.set_value(fmt.fontPointSize())
             self.size_ctrl.combo.blockSignals(False)
+
+        ls = fmt.fontLetterSpacing()
+        if ls == 0:
+            v = 0.0
+        else:
+            v = round((ls - 100) / 100, 2)
+        self.spacing_ctrl.combo.blockSignals(True)
+        self.spacing_ctrl.set_value(v)
+        self.spacing_ctrl.combo.blockSignals(False)
+
         self._in_format_change = False
 
     # ── EXPORT ────────────────────────────────────────────────
@@ -1218,9 +1215,14 @@ class MainWindow(QMainWindow):
             )
 
     def _load_initial_text(self):
-        self.text_window.text_edit.setPlainText(
+        te = self.text_window.text_edit
+        te.setCurrentCharFormat(QTextCharFormat())
+        te.setPlainText(
             "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Vestibulum consequat mi quis pretium semper. Proin luctus orci ac neque venenatis, quis commodo dolor posuere. Curabitur dignissim sapien quis cursus egestas. Donec blandit auctor arcu, nec pellentesque eros molestie eget. In consectetur aliquam hendrerit. Sed cursus mauris vitae ligula pellentesque, non pellentesque urna aliquet. Fusce placerat mauris enim, nec rutrum purus semper vel. Praesent tincidunt neque eu pellentesque pharetra. Fusce pellentesque est orci."
         )
+        cursor = te.textCursor()
+        cursor.movePosition(QTextCursor.MoveOperation.Start)
+        te.setTextCursor(cursor)
         self._apply_padding()
         self._apply_alignment()
 
