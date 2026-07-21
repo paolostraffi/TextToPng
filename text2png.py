@@ -9,7 +9,8 @@ from PyQt6.QtWidgets import (
     QApplication, QMainWindow, QTextEdit, QWidget, QVBoxLayout, QHBoxLayout,
     QToolBar, QFontComboBox, QComboBox, QPushButton, QLabel, QColorDialog,
     QSpinBox, QDoubleSpinBox, QCheckBox, QRadioButton, QButtonGroup,
-    QFileDialog, QMessageBox, QFrame, QScrollArea, QSizePolicy, QLayout, QLayoutItem
+    QFileDialog, QMessageBox, QFrame, QScrollArea, QSizePolicy, QLayout, QLayoutItem,
+    QAbstractSpinBox
 )
 from PyQt6.QtGui import (
     QFont, QTextCharFormat, QTextBlockFormat, QTextCursor, QColor, QPen,
@@ -208,7 +209,7 @@ class SpinMinusPlus(QWidget):
 
         self.btn_m.clicked.connect(self._decrement)
         self.btn_p.clicked.connect(self._increment)
-        self.combo.currentTextChanged.connect(self._on_change)
+        self.combo.activated.connect(self._on_change)
         self.combo.lineEdit().editingFinished.connect(self._on_change)
 
     def set_callback(self, fn):
@@ -280,7 +281,6 @@ class MainWindow(QMainWindow):
         self.setParent(self.text_window)
         self.setWindowFlags(
             Qt.WindowType.Tool
-            | Qt.WindowType.WindowDoesNotAcceptFocus
         )
 
         self._build_ui()
@@ -290,10 +290,6 @@ class MainWindow(QMainWindow):
 
         self.text_window.show()
         self.show()
-
-    def mousePressEvent(self, e):
-        super().mousePressEvent(e)
-        self._sibling.text_edit.setFocus()
 
     def closeEvent(self, e):
         if self._sibling:
@@ -851,7 +847,7 @@ class MainWindow(QMainWindow):
     def _apply_padding(self):
         px = int(self.pad_x_ctrl.value())
         py = int(self.pad_y_ctrl.value())
-        self.text_window.text_edit.setContentsMargins(px, py, px, py)
+        self.text_window.text_edit.setViewportMargins(px, py, px, py)
 
     # ── SPACING ───────────────────────────────────────────────
 
@@ -990,7 +986,7 @@ class MainWindow(QMainWindow):
         ]:
             align_map[flag] = name
         alignment = align_map.get(align_val, "left")
-        line_height = int(block_fmt.lineHeight())
+        line_height = int(self.line_height_ctrl.value())
         data = {
             "version": 2,
             "document": {
@@ -1153,8 +1149,10 @@ class MainWindow(QMainWindow):
     def _render_transparent(self):
         doc = self.text_window.text_edit.document()
         size = doc.size()
-        w = int(size.width()) + 2
-        h = int(size.height()) + 2
+        pad_x = int(self.pad_x_ctrl.value())
+        pad_y = int(self.pad_y_ctrl.value())
+        w = int(size.width()) + 2 + 2 * pad_x
+        h = int(size.height()) + 2 + 2 * pad_y
 
         img = QImage(w, h, QImage.Format.Format_ARGB32)
         img.fill(Qt.GlobalColor.transparent)
@@ -1162,6 +1160,7 @@ class MainWindow(QMainWindow):
         painter = QPainter(img)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        painter.translate(pad_x, pad_y)
         doc.drawContents(painter)
         painter.end()
 
@@ -1169,11 +1168,10 @@ class MainWindow(QMainWindow):
         pil_img = PILImage.frombytes("RGBA", (img.width(), img.height()), img.bits().asstring(img.sizeInBytes()))
         bbox = pil_img.getbbox()
         if bbox:
-            pad = int(self.pad_y_ctrl.value())
-            x0 = max(0, bbox[0] - pad)
-            y0 = max(0, bbox[1] - pad)
-            x1 = min(pil_img.width, bbox[2] + pad)
-            y1 = min(pil_img.height, bbox[3] + pad)
+            x0 = max(0, bbox[0] - pad_x)
+            y0 = max(0, bbox[1] - pad_y)
+            x1 = min(pil_img.width, bbox[2] + pad_x)
+            y1 = min(pil_img.height, bbox[3] + pad_y)
             pil_img = pil_img.crop((x0, y0, x1, y1))
             return QImage(
                 pil_img.tobytes(), pil_img.width, pil_img.height,
@@ -1185,8 +1183,10 @@ class MainWindow(QMainWindow):
         bg_color = self.cfg["png_bg"]
         doc = self.text_window.text_edit.document()
         size = doc.size()
-        w = int(size.width()) + 2
-        h = int(size.height()) + 2
+        pad_x = int(self.pad_x_ctrl.value())
+        pad_y = int(self.pad_y_ctrl.value())
+        w = int(size.width()) + 2 + 2 * pad_x
+        h = int(size.height()) + 2 + 2 * pad_y
 
         img = QImage(w, h, QImage.Format.Format_ARGB32)
         img.fill(bg_color)
@@ -1194,6 +1194,7 @@ class MainWindow(QMainWindow):
         painter = QPainter(img)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        painter.translate(pad_x, pad_y)
         doc.drawContents(painter)
         painter.end()
         return img
