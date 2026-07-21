@@ -7,10 +7,10 @@ import math
 
 from PyQt6.QtWidgets import (
     QApplication, QMainWindow, QTextEdit, QWidget, QVBoxLayout, QHBoxLayout,
-    QToolBar, QFontComboBox, QComboBox, QPushButton, QLabel, QColorDialog,
+    QToolBar, QComboBox, QPushButton, QLabel, QColorDialog,
     QSpinBox, QDoubleSpinBox, QCheckBox, QRadioButton, QButtonGroup,
     QFileDialog, QMessageBox, QFrame, QScrollArea, QSizePolicy, QLayout, QLayoutItem,
-    QAbstractSpinBox
+    QAbstractSpinBox, QStyledItemDelegate, QStyleOptionViewItem
 )
 from PyQt6.QtGui import (
     QFont, QTextCharFormat, QTextBlockFormat, QTextCursor, QColor, QPen,
@@ -175,6 +175,24 @@ class FontPreviewLabel(QLabel):
         self.setFont(self._font)
 
 
+class FontListDelegate(QStyledItemDelegate):
+    """Delegate che mostra ogni font nel dropdown scritto col font stesso."""
+    def paint(self, painter, option, index):
+        family = index.data(Qt.ItemDataRole.DisplayRole)
+        if family:
+            opt = QStyleOptionViewItem(option)
+            opt.font = QFont(option.font)
+            opt.font.setFamily(family)
+            super().paint(painter, opt, index)
+        else:
+            super().paint(painter, option, index)
+            painter.save()
+            painter.setPen(QPen(Qt.GlobalColor.black, 2))
+            y = option.rect.top() + option.rect.height() // 2
+            painter.drawLine(option.rect.left() + 4, y, option.rect.right() - 4, y)
+            painter.restore()
+
+
 class SpinMinusPlus(QWidget):
     """Widget [-][combo/spinbox][+] per valori numerici."""
     def __init__(self, label, values, default, vmin, vmax, step=1.0, parent=None):
@@ -287,6 +305,12 @@ class MainWindow(QMainWindow):
         self._connect_signals()
         self._load_initial_text()
         self._update_format_from_cursor()
+
+        if self._custom_families:
+            self.font_combo.blockSignals(True)
+            self.font_combo.setCurrentIndex(0)
+            self.font_combo.blockSignals(False)
+            self._on_font_changed(self.font_combo.currentText())
 
         self.text_window.show()
         self.show()
@@ -447,6 +471,24 @@ class MainWindow(QMainWindow):
 
         scroll.setWidget(content)
 
+    def _load_custom_fonts(self):
+        custom_families = []
+        font_dir = os.path.join(os.path.dirname(__file__), "fonts")
+        if not os.path.isdir(font_dir):
+            return custom_families
+        seen = set()
+        for root, _dirs, files in os.walk(font_dir):
+            for fname in sorted(files):
+                if fname.lower().endswith(('.ttf', '.otf', '.woff', '.woff2')):
+                    path = os.path.join(root, fname)
+                    font_id = QFontDatabase.addApplicationFont(path)
+                    if font_id >= 0:
+                        for fam in QFontDatabase.applicationFontFamilies(font_id):
+                            if fam not in seen:
+                                seen.add(fam)
+                                custom_families.append(fam)
+        return custom_families
+
     def _build_font_bar(self):
         bar = QWidget()
         layout = FlowLayout(bar, spacing=4, margin=4)
@@ -456,9 +498,27 @@ class MainWindow(QMainWindow):
         self.font_label.setAlignment(Qt.AlignmentFlag.AlignVCenter)
         layout.addWidget(self.font_label)
 
-        self.font_combo = QFontComboBox()
-        self.font_combo.setCurrentFont(QFont("Arial"))
+        self.font_combo = QComboBox()
         self.font_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+        self._custom_families = self._load_custom_fonts()
+        for fam in self._custom_families:
+            self.font_combo.addItem(fam)
+        if self._custom_families:
+            self.font_combo.insertSeparator(len(self._custom_families))
+
+        for fam in QFontDatabase.families():
+            if fam not in self._custom_families:
+                self.font_combo.addItem(fam)
+
+        if self._custom_families:
+            self.font_combo.setCurrentIndex(0)
+        else:
+            idx = self.font_combo.findText("Arial")
+            if idx >= 0:
+                self.font_combo.setCurrentIndex(idx)
+
+        self.font_combo.setItemDelegate(FontListDelegate(self.font_combo))
         layout.addWidget(self.font_combo)
 
         self.font_preview = FontPreviewLabel()
@@ -680,7 +740,7 @@ class MainWindow(QMainWindow):
     # ── SIGNALS ───────────────────────────────────────────────
 
     def _connect_signals(self):
-        self.font_combo.currentFontChanged.connect(self._on_font_changed)
+        self.font_combo.currentTextChanged.connect(self._on_font_changed)
         self.size_ctrl.set_callback(self._on_size_changed)
 
         self.btn_bold.clicked.connect(lambda: self._toggle_effect("bold"))
@@ -718,8 +778,10 @@ class MainWindow(QMainWindow):
 
     # ── FONT ──────────────────────────────────────────────────
 
-    def _on_font_changed(self, font: QFont):
-        self.font_preview.update_font(font.family())
+    def _on_font_changed(self, family: str):
+        if not family:
+            return
+        self.font_preview.update_font(family)
         self._apply_font_to_selection()
 
     def _on_size_changed(self):
@@ -730,7 +792,7 @@ class MainWindow(QMainWindow):
         if not cursor.hasSelection():
             return
         fmt = QTextCharFormat()
-        fmt.setFontFamily(self.font_combo.currentFont().family())
+        fmt.setFontFamily(self.font_combo.currentText())
         fmt.setFontPointSize(self.size_ctrl.value())
         cursor.mergeCharFormat(fmt)
         self.text_window.text_edit.setTextCursor(cursor)
@@ -1106,7 +1168,7 @@ class MainWindow(QMainWindow):
 
         if fmt.font().family():
             self.font_combo.blockSignals(True)
-            self.font_combo.setCurrentFont(fmt.font())
+            self.font_combo.setCurrentText(fmt.font().family())
             self.font_combo.blockSignals(False)
             self.font_preview.update_font(fmt.font().family())
         if fmt.fontPointSize() > 0:
