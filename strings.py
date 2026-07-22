@@ -1,3 +1,8 @@
+"""Internationalization strings for SimpleText2Png.
+Supported languages: IT (Italian), EN (English), ES (Spanish).
+Call set_language(lang_code) to change; use tr(key) to look up a localized string."""
+
+
 LANGUAGES = {
     "it": {
         "dim": "Dim:",

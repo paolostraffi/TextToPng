@@ -1,3 +1,19 @@
+"""
+Text to PNG — A PyQt6 GUI application for creating styled text images.
+
+Architecture:
+  TextWindow  — hosts the QTextEdit rich-text editor (separate window).
+  MainWindow  — tool window with all formatting controls and export logic.
+  Both windows are linked via _sibling references and kept in sync.
+
+Data flow:
+  User edits text in TextWindow → cursor/selection signals fire →
+  MainWindow._update_format_from_cursor() syncs toolbar state.
+
+  User clicks a control → signal fires → _apply_* method modifies
+  the QTextDocument via QTextCursor/QTextCharFormat.
+"""
+
 import sys
 import os
 import subprocess
@@ -19,7 +35,7 @@ import strings as _s
 
 
 class FlowLayout(QLayout):
-    """Layout che wrappa automaticamente gli item su più righe quando non c'è spazio."""
+    """Custom QLayout that arranges widgets in a wrapping horizontal flow, similar to CSS flexbox wrap."""
     def __init__(self, parent=None, spacing=-1, margin=-1):
         super().__init__(parent)
         if margin >= 0:
@@ -68,6 +84,8 @@ class FlowLayout(QLayout):
         return size
 
     def _do_layout(self, rect, test):
+        """Core layout engine. Positions items left-to-right, wrapping to new rows
+        when width is exceeded. If test=True, calculates height without positioning."""
         margins = self.contentsMargins()
         effective = rect.adjusted(margins.left(), margins.top(), -margins.right(), -margins.bottom())
         x = effective.x()
@@ -116,7 +134,7 @@ class FlowLayout(QLayout):
 
 
 class TextWindow(QWidget):
-    """Finestra separata per l'inserimento del testo."""
+    """Separate window hosting the rich-text editor. Cannot be closed independently — MainWindow controls its lifecycle."""
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Text to PNG - Editor")
@@ -159,9 +177,9 @@ class TextWindow(QWidget):
 
 
 class FontPreviewLabel(QLabel):
-    """Label che mostra preview del font selezionato, dimensione fissa 18px."""
+    """Label that displays 'Aa. Lorem ipsum' in the currently selected font as a live preview."""
     def __init__(self, parent=None):
-        super().__init__("Aa. testo", parent)
+        super().__init__("Aa. Lorem ipsum", parent)
         self._font = QFont("Arial", 18)
         self.setFont(self._font)
         self.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
@@ -172,7 +190,7 @@ class FontPreviewLabel(QLabel):
 
 
 class FontListDelegate(QStyledItemDelegate):
-    """Delegate che mostra ogni font nel dropdown scritto col font stesso."""
+    """Custom delegate that renders each font combo item in its own typeface. Separator items are drawn as a black horizontal line."""
     def paint(self, painter, option, index):
         family = index.data(Qt.ItemDataRole.DisplayRole)
         if family:
@@ -190,7 +208,7 @@ class FontListDelegate(QStyledItemDelegate):
 
 
 class SpinMinusPlus(QWidget):
-    """Widget [-][combo/spinbox][+] per valori numerici."""
+    """Reusable [-][editable combo][+] widget for numeric parameters (size, spacing, padding, line height)."""
     def __init__(self, label, values, default, vmin, vmax, step=1.0, parent=None):
         super().__init__(parent)
         self.vmin = vmin
@@ -258,20 +276,24 @@ class SpinMinusPlus(QWidget):
 
 
 class TextEdit(QTextEdit):
-    """QTextEdit personalizzato."""
+    """Subclass of QTextEdit reserved for future customization."""
     def __init__(self, parent=None):
         super().__init__(parent)
 
 
 class MainWindow(QMainWindow):
+    """Central controller. Builds the toolbar UI, connects signals, handles formatting, save/load, and PNG export."""
+
     def __init__(self):
+        """Creates TextWindow, builds UI, connects signals, loads placeholder text, syncs toolbar to cursor format."""
         super().__init__()
-        self.setWindowTitle("Text to PNG - Qt")
+        self.setWindowTitle("Text to PNG")
         self.resize(565, 350)
         self.setMinimumSize(300, 200)
 
         self._sibling = None
 
+        # Persistent color state shared between color dialogs and rendering.
         self.cfg = {
             "fg": QColor("#000000"),
             "bg": QColor("#ffffff"),
@@ -280,9 +302,13 @@ class MainWindow(QMainWindow):
             "png_bg": QColor("#ffffff"),
         }
 
+        # Re-entrancy guard: prevents _update_format_from_cursor from running
+        # while we are programmatically modifying formats (avoids feedback loops).
         self._in_format_change = False
 
         self.text_window = TextWindow()
+        # _sibling keeps a reference to TextWindow so MainWindow.__del__
+        # can cleanly hide it when the toolbar window is closed.
         self._sibling = self.text_window
 
         self.setParent(self.text_window)
@@ -915,8 +941,14 @@ class MainWindow(QMainWindow):
         self.text_window.text_edit.setTextCursor(cursor)
 
     # ── FORMAT OVERRIDES (save/load helpers) ──────────────────
+    # Each override dict has: start, end, font_family, size_px, bold, italic,
+    # underline, strike, fg, bg, outline_color, outline_width, letter_spacing.
+    # Colors stored as "#rrggbb" strings; absent keys are left unchanged on load.
 
     def _extract_format_overrides(self):
+        """Serializes all text formatting into a list of dicts with start/end positions
+        and formatting properties (font, size, bold, italic, underline, strike,
+        foreground, background, outline, spacing)."""
         doc = self.text_window.text_edit.document()
         overrides = []
         block = doc.firstBlock()
@@ -959,6 +991,8 @@ class MainWindow(QMainWindow):
         return overrides
 
     def _apply_format_overrides(self, overrides):
+        """Deserializes format overrides list and applies each entry to the corresponding
+        character range in the document. Used by _load_project."""
         cursor = self.text_window.text_edit.textCursor()
         for entry in overrides:
             start = entry["start"]
@@ -1064,6 +1098,8 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, _s.tr("errore"), _s.tr("impossibile_salvare") + f"\n{e}")
 
     def _load_project(self):
+        """Loads v2 JSON (plain text + format overrides) or v1 (HTML). Restores all settings:
+        line height, alignment, padding, background. Handles _in_format_change guard."""
         path, _ = QFileDialog.getOpenFileName(
             self, _s.tr("carica_progetto"), "", "JSON (*.json)"
         )
@@ -1134,6 +1170,8 @@ class MainWindow(QMainWindow):
         self._update_format_from_cursor()
 
     def _update_format_from_cursor(self):
+        """Reads char format at cursor position and syncs all toolbar controls (bold/italic/strike
+        state, font, size, outline, spacing). Uses _in_format_change guard."""
         if self._in_format_change:
             return
         self._in_format_change = True
@@ -1166,6 +1204,7 @@ class MainWindow(QMainWindow):
             self.size_ctrl.combo.blockSignals(False)
 
         ls = fmt.fontLetterSpacing()
+        # Qt 6 returns 0 (not 100) for unset fontLetterSpacing — treat as no spacing.
         if ls == 0:
             v = 0.0
         else:
@@ -1198,6 +1237,8 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, _s.tr("errore"), _s.tr("impossibile_salvare") + f"\n{e}")
 
     def _render_transparent(self):
+        """Renders document to ARGB32 QImage with transparent background.
+        Late-imports PIL for bounding box cropping."""
         doc = self.text_window.text_edit.document()
         size = doc.size()
         pad_x = int(self.pad_x_ctrl.value())
@@ -1231,6 +1272,7 @@ class MainWindow(QMainWindow):
         return img
 
     def _render_with_bg(self):
+        """Renders document to ARGB32 QImage filled with chosen background color. No cropping."""
         bg_color = self.cfg["png_bg"]
         doc = self.text_window.text_edit.document()
         size = doc.size()
@@ -1270,7 +1312,7 @@ class MainWindow(QMainWindow):
         te = self.text_window.text_edit
         te.setCurrentCharFormat(QTextCharFormat())
         te.setPlainText(
-            "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Vestibulum consequat mi quis pretium semper. Proin luctus orci ac neque venenatis, quis commodo dolor posuere. Curabitur dignissim sapien quis cursus egestas. Donec blandit auctor arcu, nec pellentesque eros molestie eget. In consectetur aliquam hendrerit. Sed cursus mauris vitae ligula pellentesque, non pellentesque urna aliquet. Fusce placerat mauris enim, nec rutrum purus semper vel. Praesent tincidunt neque eu pellentesque pharetra. Fusce pellentesque est orci."
+            "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Vestibulum consequat mi quis pretium semper. Proin luctus orci ac neque venenatis, quis commodo dolor posuere."
         )
         cursor = te.textCursor()
         cursor.movePosition(QTextCursor.MoveOperation.Start)
