@@ -1,23 +1,20 @@
 import sys
 import os
 import subprocess
-import time
 import json
-import math
 
 from PyQt6.QtWidgets import (
     QApplication, QMainWindow, QTextEdit, QWidget, QVBoxLayout, QHBoxLayout,
-    QToolBar, QComboBox, QPushButton, QLabel, QColorDialog,
-    QSpinBox, QDoubleSpinBox, QCheckBox, QRadioButton, QButtonGroup,
-    QFileDialog, QMessageBox, QFrame, QScrollArea, QSizePolicy, QLayout, QLayoutItem,
-    QAbstractSpinBox, QStyledItemDelegate, QStyleOptionViewItem
+    QComboBox, QPushButton, QLabel, QColorDialog,
+    QDoubleSpinBox, QCheckBox, QRadioButton,
+    QFileDialog, QMessageBox, QFrame, QScrollArea, QSizePolicy, QLayout,
+    QStyledItemDelegate, QStyleOptionViewItem
 )
 from PyQt6.QtGui import (
     QFont, QTextCharFormat, QTextBlockFormat, QTextCursor, QColor, QPen,
-    QAction, QActionGroup, QPalette, QFontDatabase, QImage, QPainter, QPixmap, QIcon
+    QFontDatabase, QImage, QPainter, QPixmap, QIcon, QGuiApplication
 )
-from PyQt6.QtCore import Qt, QCoreApplication, QTimer, QRect, QSize, QPoint, QEvent
-from PyQt6.QtGui import QGuiApplication
+from PyQt6.QtCore import Qt, QRect, QSize, QPoint, QEvent
 import strings as _s
 
 
@@ -131,7 +128,6 @@ class TextWindow(QWidget):
         self.resize(800, 600)
         self.setMinimumSize(20, 20)
 
-        self._sibling = None
         self._allow_close = False
 
         screen = QGuiApplication.primaryScreen()
@@ -246,9 +242,6 @@ class SpinMinusPlus(QWidget):
         s = str(int(v)) if v == int(v) else str(round(v, 2))
         self.combo.setCurrentText(s)
 
-    def _fmt(self, v):
-        return str(int(v)) if v == int(v) else str(round(v, 2))
-
     def _increment(self):
         v = min(self.vmax, round(self.value() + self.step, 2))
         self.set_value(v)
@@ -284,16 +277,12 @@ class MainWindow(QMainWindow):
             "bg": QColor("#ffffff"),
             "highlight_bg": QColor("#ffff00"),
             "outline_color": QColor("#000000"),
-            "outline_width": 2.0,
             "png_bg": QColor("#ffffff"),
-            "tag_id": 0,
         }
 
         self._in_format_change = False
-        self._spacing_value = 0.0
 
         self.text_window = TextWindow()
-        self.text_window._sibling = self
         self._sibling = self.text_window
 
         self.setParent(self.text_window)
