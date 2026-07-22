@@ -1,10 +1,10 @@
 # Text to PNG
 
-Una semplice applicazione python con GUI (PyQt6) pensata per trasformare rapidamente un testo con vari effetti in una immagine png. L’immagine generata dal testo può avere uno sfondo  trasparente, così da poter essere facilmente sovrapposta a qualsiasi altra immagine.
+Una semplice applicazione python con interfaccia grafica PyQt6 che permette di scrivere un testo e trasformalo rapidamente in una immagine PNG. Il testo può essere formattato con i principali effetti normalmente presenti nei vari programmi di scrittura. L’immagine generata dal testo può avere uno sfondo  trasparente, così da poter essere facilmente sovrapposta a qualsiasi altra immagine.
 
 ## Funzionalità
 
-- WYSIWYG
+- WYSIWYG - quello che vedi è quello che ottieni
 
 - Selezione del font con anteprima live (font personalizzati posizionabili nella cartella `fonts/`)
 
@@ -26,7 +26,7 @@ Una semplice applicazione python con GUI (PyQt6) pensata per trasformare rapidam
 
 - Interfaccia internazionalizzata: Italiano, English, Español
 
-- Font personalizzati: inserisci file `.ttf` nella cartella `fonts/` — appariranno in cima all'elenco dei font automaticamente
+- Font personalizzati: inserisci file `.ttf` o `.otf `nella cartella `fonts/` — appariranno in cima all'elenco dei font automaticamente
 
 ## Dipendenze
 
@@ -48,17 +48,17 @@ pip install -r requirements.txt
 python TextToPng.py
 ```
 
-L'applicazione apre due finestre:
+L'avvio dell’applicazione apre due finestre:
 
-- **Editor di testo** — l'area di modifica principale dove scrivere il testo
+- **Editor di testo** — area dedicata alla selezione e modifica del testo
 
-- **Pannello di controllo** — finestra strumenti per la formattazione del testo, la selezione dei font e il salvataggio
+- **Pannello di controllo** — finestra degli strumenti che permette di applicare al testo selezionato vari effetti, il font e di salvare il testo come PNG o come progetto JSON richiamabile successivamente.
 
-Seleziona il testo nell'editor, poi applica la formattazione dal pannello di controllo. Clicca **Esporta .png** per salvare il testo come immagine.
+Dopo aver selezionato il testo nell'editor applica la formattazione dal pannello di controllo. Clicca **Esporta .png** per salvare il testo come immagine.
 
 ## Font Personalizzati
 
-Inserisci file di font (`.ttf`) nella directory `fonts/` del progetto. L'applicazione scansiona questa cartella ricorsivamente all'avvio e aggiunge tutti i font trovati in cima all'elenco di selezione, separati dai font di sistema da una linea orizzontale.
+Inserisci i font (`.ttf` o `.otf`) nella cartella `fonts/` del progetto. L'applicazione scansiona questa cartella all'avvio e aggiunge tutti i font trovati in cima all'elenco di selezione, separati dai font di sistema da una linea orizzontale.
 
 ## Internazionalizzazione
 
