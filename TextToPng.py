@@ -21,7 +21,7 @@ import json
 
 from PyQt6.QtWidgets import (
     QApplication, QMainWindow, QTextEdit, QWidget, QVBoxLayout, QHBoxLayout,
-    QComboBox, QPushButton, QLabel, QColorDialog,
+    QGridLayout, QComboBox, QPushButton, QLabel, QColorDialog,
     QDoubleSpinBox, QCheckBox, QRadioButton,
     QFileDialog, QMessageBox, QFrame, QScrollArea, QSizePolicy, QLayout,
     QStyledItemDelegate, QStyleOptionViewItem
@@ -30,7 +30,7 @@ from PyQt6.QtGui import (
     QFont, QTextCharFormat, QTextBlockFormat, QTextCursor, QColor, QPen,
     QFontDatabase, QImage, QPainter, QPixmap, QIcon, QGuiApplication
 )
-from PyQt6.QtCore import Qt, QRect, QSize, QPoint, QEvent
+from PyQt6.QtCore import Qt, QRect, QRectF, QSize, QPoint, QEvent, QTimer
 import strings as _s
 
 
@@ -133,6 +133,114 @@ class FlowLayout(QLayout):
         return y + line_height - rect.y() + margins.bottom()
 
 
+class Ruler(QWidget):
+    """Thin ruler painted along the editor's edges, showing pixel ticks and the
+    measured size of the visible writing area (the QTextEdit viewport).
+
+    The writing-area region is highlighted and its end is marked with a bold
+    boundary line plus a size label, making the actual area clearly visible."""
+
+    TICK_STEP = 10
+    LABEL_STEP = 50
+
+    def __init__(self, orientation, parent=None):
+        super().__init__(parent)
+        self._orientation = orientation
+        self._measured = 0
+        if orientation == Qt.Orientation.Horizontal:
+            self.setFixedHeight(20)
+        else:
+            self.setFixedWidth(20)
+
+    def set_measured_size(self, px):
+        """Store the actual viewport size (px) to display as the final label."""
+        self._measured = max(0, px)
+        self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        horizontal = self._orientation == Qt.Orientation.Horizontal
+        length = self.width() if horizontal else self.height()
+        painter.fillRect(self.rect(), QColor("#e8e8e8"))
+        painter.setPen(QPen(QColor("#bbbbbb"), 1))
+        painter.drawRect(self.rect().adjusted(0, 0, -1, -1))
+
+        measured = min(self._measured, length)
+
+        # Highlight the actual writing-area region.
+        highlight = QColor("#bcd9f0")
+        if horizontal:
+            painter.fillRect(QRect(0, 0, measured, self.height()), highlight)
+        else:
+            painter.fillRect(QRect(0, 0, self.width(), measured), highlight)
+
+        font = self.font()
+        font.setPointSize(7)
+        painter.setFont(font)
+        tick_pen = QPen(QColor("#666666"), 1)
+        label_color = QColor("#444444")
+
+        if horizontal:
+            for x in range(0, measured, self.TICK_STEP):
+                painter.setPen(tick_pen)
+                if x % self.LABEL_STEP == 0:
+                    painter.drawLine(x, self.height() - 12, x, self.height())
+                    painter.setPen(label_color)
+                    painter.drawText(x + 2, 10, f"{x}")
+                else:
+                    painter.drawLine(x, self.height() - 7, x, self.height())
+        else:
+            for y in range(0, measured, self.TICK_STEP):
+                painter.setPen(tick_pen)
+                if y % self.LABEL_STEP == 0:
+                    painter.drawLine(self.width() - 12, y, self.width(), y)
+                    painter.setPen(label_color)
+                    painter.drawText(3, y + 8, f"{y}")
+                else:
+                    painter.drawLine(self.width() - 7, y, self.width(), y)
+
+        # Bold boundary line marking the end of the writing area.
+        painter.setPen(QPen(QColor("#0078D4"), 2))
+        if horizontal:
+            painter.drawLine(measured, 0, measured, self.height())
+        else:
+            painter.drawLine(0, measured, self.width(), measured)
+
+        # Prominent size label at the end of the highlighted region.
+        font.setBold(True)
+        font.setPointSize(8)
+        painter.setFont(font)
+        text = f"{self._measured} px"
+        fm = painter.fontMetrics()
+        tw = fm.horizontalAdvance(text)
+        th = fm.height()
+        label_bg = QColor("#0078D4")
+        if horizontal:
+            x0 = min(max(0, measured - tw - 8), self.width() - tw - 8)
+            y0 = max(0, (self.height() - th) // 2 - 1)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(label_bg)
+            painter.drawRoundedRect(QRect(x0, y0, tw + 8, th), 3, 3)
+            painter.setPen(Qt.GlobalColor.white)
+            painter.drawText(x0 + 4, y0 + fm.ascent() + 1, text)
+        else:
+            # Vertical ruler: draw the size label rotated, reading top-to-bottom,
+            # so it is never truncated by the ruler's narrow width.
+            painter.save()
+            pad = 6
+            w_box = tw + pad
+            bx = max(0, self.width())
+            by = min(max(0, measured - w_box - 2), self.height() - w_box - 2)
+            painter.translate(bx, by)
+            painter.rotate(90)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(label_bg)
+            painter.drawRoundedRect(0, 0, w_box, th, 3, 3)
+            painter.setPen(Qt.GlobalColor.white)
+            painter.drawText(0, th - fm.descent() - 1, text)
+            painter.restore()
+
+
 class TextWindow(QWidget):
     """Separate window hosting the rich-text editor. Cannot be closed independently — MainWindow controls its lifecycle."""
     def __init__(self, parent=None):
@@ -153,8 +261,9 @@ class TextWindow(QWidget):
             max_rect = screen.virtualGeometry()
             self.setMaximumSize(max_rect.width(), max_rect.height())
 
-        layout = QVBoxLayout(self)
+        layout = QGridLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
 
         self.text_edit = TextEdit()
         self.text_edit.setAcceptRichText(True)
@@ -163,7 +272,23 @@ class TextWindow(QWidget):
         self.text_edit.setTextColor(QColor("#000000"))
         self.text_edit.document().setDefaultFont(QFont("Arial", 24))
         self.text_edit.setLineWrapMode(QTextEdit.LineWrapMode.WidgetWidth)
-        layout.addWidget(self.text_edit)
+
+        self.h_ruler = Ruler(Qt.Orientation.Horizontal)
+        self.v_ruler = Ruler(Qt.Orientation.Vertical)
+        self.corner = QWidget()
+        self.corner.setFixedSize(20, 20)
+        self.corner.setStyleSheet("background-color: #f0f0f0;")
+
+        layout.addWidget(self.corner, 0, 0)
+        layout.addWidget(self.h_ruler, 0, 1)
+        layout.addWidget(self.v_ruler, 1, 0)
+        layout.addWidget(self.text_edit, 1, 1)
+
+    def set_rulers_visible(self, visible):
+        """Show or hide the pixel rulers (and the corner widget)."""
+        self.h_ruler.setVisible(visible)
+        self.v_ruler.setVisible(visible)
+        self.corner.setVisible(visible)
 
     def closeEvent(self, e):
         if self._allow_close:
@@ -311,6 +436,15 @@ class MainWindow(QMainWindow):
         # can cleanly hide it when the toolbar window is closed.
         self._sibling = self.text_window
 
+        # Rulers display the size the exported PNG will have, which depends on
+        # the editor geometry and padding only (not on the text content), so it
+        # is refreshed instantly on viewport resize.
+        self.text_window.text_edit.viewport().installEventFilter(self)
+        self._ruler_timer = QTimer(self)
+        self._ruler_timer.setSingleShot(True)
+        self._ruler_timer.setInterval(150)
+        self._ruler_timer.timeout.connect(self._update_ruler_sizes)
+
         self.setParent(self.text_window)
         self.setWindowFlags(
             Qt.WindowType.Tool
@@ -320,6 +454,7 @@ class MainWindow(QMainWindow):
         self._connect_signals()
         self._load_initial_text()
         self._update_format_from_cursor()
+        self._schedule_ruler_update()
 
         if self._custom_families:
             self.font_combo.blockSignals(True)
@@ -371,6 +506,7 @@ class MainWindow(QMainWindow):
         self.spacing_ctrl.set_label(_s.tr("spaziatura"))
         self.pad_x_ctrl.set_label(_s.tr("pad_x"))
         self.pad_y_ctrl.set_label(_s.tr("pad_y"))
+        self.chk_rulers.setText(_s.tr("mostra_righelli"))
         self.align_label.setText(_s.tr("allinea"))
         current_align = self.align_combo.currentData()
         self.align_combo.blockSignals(True)
@@ -674,6 +810,12 @@ class MainWindow(QMainWindow):
         self.pad_y_ctrl = SpinMinusPlus(_s.tr("pad_y"), ["0", "10", "20", "40", "60"], 20, 0, 200, 5)
         layout.addWidget(self.pad_y_ctrl)
 
+        self._add_separator(layout)
+
+        self.chk_rulers = QCheckBox(_s.tr("mostra_righelli"))
+        self.chk_rulers.setChecked(True)
+        layout.addWidget(self.chk_rulers)
+
         return bar
 
     def _build_spacing_bar(self):
@@ -777,6 +919,7 @@ class MainWindow(QMainWindow):
         self.align_combo.currentTextChanged.connect(self._apply_alignment)
         self.pad_x_ctrl.set_callback(self._apply_padding)
         self.pad_y_ctrl.set_callback(self._apply_padding)
+        self.chk_rulers.toggled.connect(self.text_window.set_rulers_visible)
 
         self.spacing_ctrl.set_callback(self._apply_spacing)
 
@@ -925,6 +1068,7 @@ class MainWindow(QMainWindow):
         px = int(self.pad_x_ctrl.value())
         py = int(self.pad_y_ctrl.value())
         self.text_window.text_edit.setViewportMargins(px, py, px, py)
+        self._update_ruler_sizes()
 
     # ── SPACING ───────────────────────────────────────────────
 
@@ -1038,6 +1182,7 @@ class MainWindow(QMainWindow):
         else:
             c = self.cfg["png_bg"]
             self.text_window.text_edit.setStyleSheet(f"background-color: {c.name()};")
+        self._schedule_ruler_update()
 
     def _pick_png_bg(self):
         c = QColorDialog.getColor(self.cfg["png_bg"], self, _s.tr("sfondo_png"))
@@ -1215,6 +1360,43 @@ class MainWindow(QMainWindow):
 
         self._in_format_change = False
 
+    # ── RULERS ────────────────────────────────────────────────
+
+    def eventFilter(self, obj, event):
+        """Refresh ruler sizes immediately when the text viewport is resized."""
+        if event.type() == QEvent.Type.Resize:
+            try:
+                if obj is self.text_window.text_edit.viewport():
+                    self._update_ruler_sizes()
+            except RuntimeError:
+                return False
+        return super().eventFilter(obj, event)
+
+    def _schedule_ruler_update(self):
+        self._ruler_timer.start()
+
+    def _update_ruler_sizes(self):
+        try:
+            w, h = self._compute_png_size()
+        except Exception:
+            return
+        self.text_window.h_ruler.set_measured_size(w)
+        self.text_window.v_ruler.set_measured_size(h)
+
+    def _compute_png_size(self):
+        """Returns the (width, height) in px of the PNG that will be exported.
+
+        The export area mirrors the editor window itself: the user defines it
+        by resizing the window. It depends only on the editor geometry and the
+        padding, NOT on the text content (WYSIWYG)."""
+        te = self.text_window.text_edit
+        fw = te.frameWidth()
+        pad_x = int(self.pad_x_ctrl.value())
+        pad_y = int(self.pad_y_ctrl.value())
+        w = te.width() - 2 * fw + 2 + 2 * pad_x
+        h = te.height() - 2 * fw + 2 + 2 * pad_y
+        return (w, h)
+
     # ── EXPORT ────────────────────────────────────────────────
 
     def _esporta_png(self):
@@ -1237,58 +1419,46 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, _s.tr("errore"), _s.tr("impossibile_salvare") + f"\n{e}")
 
     def _render_transparent(self):
-        """Renders document to ARGB32 QImage with transparent background.
-        Late-imports PIL for bounding box cropping."""
-        doc = self.text_window.text_edit.document()
-        size = doc.size()
-        pad_x = int(self.pad_x_ctrl.value())
-        pad_y = int(self.pad_y_ctrl.value())
-        w = int(size.width()) + 2 + 2 * pad_x
-        h = int(size.height()) + 2 + 2 * pad_y
+        """Renders the visible editor area to ARGB32 with transparent background.
 
-        img = QImage(w, h, QImage.Format.Format_ARGB32)
-        img.fill(Qt.GlobalColor.transparent)
-
-        painter = QPainter(img)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        painter.translate(pad_x, pad_y)
-        doc.drawContents(painter)
-        painter.end()
-
-        from PIL import Image as PILImage
-        pil_img = PILImage.frombytes("RGBA", (img.width(), img.height()), img.bits().asstring(img.sizeInBytes()))
-        bbox = pil_img.getbbox()
-        if bbox:
-            x0 = max(0, bbox[0] - pad_x)
-            y0 = max(0, bbox[1] - pad_y)
-            x1 = min(pil_img.width, bbox[2] + pad_x)
-            y1 = min(pil_img.height, bbox[3] + pad_y)
-            pil_img = pil_img.crop((x0, y0, x1, y1))
-            return QImage(
-                pil_img.tobytes(), pil_img.width, pil_img.height,
-                QImage.Format.Format_ARGB32
-            )
-        return img
+        The canvas mirrors the editor window (padding + frame + text area), so
+        its size is the one chosen by resizing the window, not the text size.
+        Only what is currently visible is drawn, at the current scroll offset."""
+        return self._render_area(Qt.GlobalColor.transparent)
 
     def _render_with_bg(self):
-        """Renders document to ARGB32 QImage filled with chosen background color. No cropping."""
-        bg_color = self.cfg["png_bg"]
-        doc = self.text_window.text_edit.document()
-        size = doc.size()
+        """Renders the visible editor area to ARGB32 filled with the chosen
+        background color. Same geometry as _render_transparent (WYSIWYG)."""
+        return self._render_area(self.cfg["png_bg"])
+
+    def _render_area(self, bg_color):
+        """Common renderer: window-sized canvas, document drawn clipped to the
+        currently visible viewport region, respecting padding and scroll."""
+        te = self.text_window.text_edit
+        vp = te.viewport()
+        fw = te.frameWidth()
         pad_x = int(self.pad_x_ctrl.value())
         pad_y = int(self.pad_y_ctrl.value())
-        w = int(size.width()) + 2 + 2 * pad_x
-        h = int(size.height()) + 2 + 2 * pad_y
+        vw, vh = vp.width(), vp.height()
+        w = te.width() - 2 * fw + 2 + 2 * pad_x
+        h = te.height() - 2 * fw + 2 + 2 * pad_y
 
         img = QImage(w, h, QImage.Format.Format_ARGB32)
         img.fill(bg_color)
 
+        hx = te.horizontalScrollBar().value()
+        vy = te.verticalScrollBar().value()
+
         painter = QPainter(img)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        painter.translate(pad_x, pad_y)
-        doc.drawContents(painter)
+        # Map document coords to canvas: doc point (hx, vy) lands exactly where
+        # the viewport origin sits inside the padded, framed export area.
+        painter.translate(pad_x + fw - hx, pad_y + fw - vy)
+        # Clip to the visible text region so overflowing text never paints over
+        # the padding bands or beyond the canvas.
+        painter.setClipRect(QRectF(hx, vy, vw, vh))
+        te.document().drawContents(painter)
         painter.end()
         return img
 
