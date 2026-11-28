@@ -1,6 +1,6 @@
 # Text to PNG
 
-Una semplice applicazione python con interfaccia grafica PyQt6 che permette di scrivere un testo e trasformalo rapidamente in una immagine PNG. Il testo può essere formattato con i principali effetti normalmente presenti nei vari programmi di scrittura. L’immagine generata dal testo può avere uno sfondo  trasparente, così da poter essere facilmente sovrapposta a qualsiasi altra immagine.
+Una semplice applicazione python con interfaccia grafica PyQt6 che permette di scrivere un testo e trasformarlo rapidamente in una immagine PNG. Il testo può essere formattato con i principali effetti normalmente presenti nei vari programmi di scrittura. L’immagine generata dal testo può avere uno sfondo  trasparente, così da poter essere facilmente sovrapposta a qualsiasi altra immagine.
 
 ## Funzionalità
 

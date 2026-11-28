@@ -5,6 +5,8 @@ Architecture:
   TextWindow  — hosts the QTextEdit rich-text editor (separate window).
   MainWindow  — tool window with all formatting controls and export logic.
   Both windows are linked via _sibling references and kept in sync.
+  TransparentPreview — frameless always-on-top window showing the exact
+                       transparent PNG that would be exported, updated live.
 
 Data flow:
   User edits text in TextWindow → cursor/selection signals fire →
@@ -24,7 +26,7 @@ from PyQt6.QtWidgets import (
     QGridLayout, QComboBox, QPushButton, QLabel, QColorDialog,
     QDoubleSpinBox, QCheckBox, QRadioButton,
     QFileDialog, QMessageBox, QFrame, QScrollArea, QSizePolicy, QLayout,
-    QStyledItemDelegate, QStyleOptionViewItem
+    QStyledItemDelegate, QStyleOptionViewItem, QMenu
 )
 from PyQt6.QtGui import (
     QFont, QTextCharFormat, QTextBlockFormat, QTextCursor, QColor, QPen,
@@ -406,6 +408,118 @@ class TextEdit(QTextEdit):
         super().__init__(parent)
 
 
+class TransparentPreview(QWidget):
+    """Frameless, always-on-top window that shows the exact transparent PNG
+    that would be exported. The widget size equals the exported image size and
+    the QImage is painted 1:1, with no scaling. It can be dragged anywhere; it
+    closes with Esc, right-click or the small X shown while hovering."""
+
+    def __init__(self, on_closed=None):
+        super().__init__(None)
+        self._on_closed = on_closed
+        self._image = None
+        self._drag_pos = None
+        self._hover = False
+
+        self.setWindowFlags(
+            Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setMouseTracking(True)
+
+    def set_image(self, image):
+        """Replaces the displayed image, resizing the window to match it exactly."""
+        if image is None:
+            return
+        self._image = image.copy()
+        size = self._image.size()
+        size.setWidth(max(1, size.width()))
+        size.setHeight(max(1, size.height()))
+        if self.size() != size:
+            pos = self.pos()
+            self.setFixedSize(size)
+            self.move(pos)
+        self.update()
+
+    def _close_rect(self):
+        """Top-right hover control; not painted unless the mouse is inside."""
+        return QRect(self.width() - 22, 4, 18, 18)
+
+    def paintEvent(self, event):
+        if self._image is None:
+            return
+        painter = QPainter(self)
+        # Source replaces the widget buffer with the exported ARGB image,
+        # preserving every alpha value (including fully transparent pixels).
+        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
+        painter.drawImage(0, 0, self._image)
+        if self._hover:
+            painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
+            r = self._close_rect()
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(0, 0, 0, 170))
+            painter.drawRoundedRect(r, 4, 4)
+            painter.setPen(QPen(QColor("#ffffff"), 2))
+            painter.drawLine(r.left() + 5, r.top() + 5, r.right() - 5, r.bottom() - 5)
+            painter.drawLine(r.right() - 5, r.top() + 5, r.left() + 5, r.bottom() - 5)
+        painter.end()
+
+    def enterEvent(self, event):
+        self._hover = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._hover = False
+        self.update()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event):
+        point = event.position().toPoint()
+        if event.button() == Qt.MouseButton.LeftButton and self._close_rect().contains(point):
+            self.close()
+            return
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._drag_pos = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+            event.accept()
+        else:
+            super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self._drag_pos is not None and event.buttons() & Qt.MouseButton.LeftButton:
+            self.move(event.globalPosition().toPoint() - self._drag_pos)
+            event.accept()
+        else:
+            super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._drag_pos = None
+            event.accept()
+        else:
+            super().mouseReleaseEvent(event)
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key.Key_Escape:
+            self.close()
+            event.accept()
+        else:
+            super().keyPressEvent(event)
+
+    def contextMenuEvent(self, event):
+        menu = QMenu(self)
+        action = menu.addAction(_s.tr("chiudi_anteprima"))
+        if menu.exec(event.globalPos()) == action:
+            self.close()
+
+    def closeEvent(self, event):
+        if self._on_closed is not None:
+            self._on_closed()
+        super().closeEvent(event)
+
+
 class MainWindow(QMainWindow):
     """Central controller. Builds the toolbar UI, connects signals, handles formatting, save/load, and PNG export."""
 
@@ -413,7 +527,7 @@ class MainWindow(QMainWindow):
         """Creates TextWindow, builds UI, connects signals, loads placeholder text, syncs toolbar to cursor format."""
         super().__init__()
         self.setWindowTitle("Text to PNG")
-        self.resize(565, 350)
+        self.resize(585, 350)
         self.setMinimumSize(300, 200)
 
         self._sibling = None
@@ -445,6 +559,15 @@ class MainWindow(QMainWindow):
         self._ruler_timer.setInterval(150)
         self._ruler_timer.timeout.connect(self._update_ruler_sizes)
 
+        # Live transparent preview: reuses the exact export renderer, debounced
+        # so rapid typing does not trigger a re-render on every keystroke.
+        self._preview_timer = QTimer(self)
+        self._preview_timer.setSingleShot(True)
+        self._preview_timer.setInterval(80)
+        self._preview_timer.timeout.connect(self._refresh_preview)
+        self._preview_window = None
+        self._preview_pos = None
+
         self.setParent(self.text_window)
         self.setWindowFlags(
             Qt.WindowType.Tool
@@ -466,6 +589,7 @@ class MainWindow(QMainWindow):
         self.show()
 
     def closeEvent(self, e):
+        self._close_preview()
         if self._sibling:
             self._sibling._allow_close = True
             self._sibling.close()
@@ -497,6 +621,7 @@ class MainWindow(QMainWindow):
         self.btn_salva.setText(_s.tr("salva_json"))
         self.btn_carica.setText(_s.tr("carica_json"))
         self.btn_esporta.setText(_s.tr("esporta_png_btn"))
+        self.btn_anteprima.setText(_s.tr("anteprima_png_trasparente"))
         self.btn_text_color.setText(_s.tr("btn_colore_testo"))
         self.btn_highlight.setText(_s.tr("btn_evidenziazione"))
         self.chk_outline.setText(_s.tr("chk_outline"))
@@ -883,6 +1008,17 @@ class MainWindow(QMainWindow):
         )
         layout2.addWidget(self.btn_esporta)
 
+        self.btn_anteprima = QPushButton(_s.tr("anteprima_png_trasparente"))
+        self.btn_anteprima.setCheckable(True)
+        self.btn_anteprima.setToolTip(_s.tr("anteprima_png_trasparente"))
+        self.btn_anteprima.setStyleSheet(
+            "QPushButton { background-color: #2E8B57; color: white; font-weight: bold; padding: 4px 12px; }"
+            "QPushButton:checked { background-color: #1E6E43; }"
+            "QPushButton:disabled { background-color: #BDBDBD; color: #757575; font-weight: normal; }"
+        )
+        self.btn_anteprima.setEnabled(self.bg_transparent.isChecked())
+        layout2.addWidget(self.btn_anteprima)
+
         main_layout.addWidget(row2)
 
         return bar
@@ -927,12 +1063,19 @@ class MainWindow(QMainWindow):
         self.bg_color.toggled.connect(self._toggle_bg_mode)
         self.btn_scegli_sfondo.clicked.connect(self._pick_png_bg)
         self.btn_esporta.clicked.connect(self._esporta_png)
+        self.btn_anteprima.toggled.connect(self._toggle_preview)
 
         self.btn_salva.clicked.connect(self._save_project)
         self.btn_carica.clicked.connect(self._load_project)
 
         self.text_window.text_edit.cursorPositionChanged.connect(self._on_cursor_moved)
         self.text_window.text_edit.selectionChanged.connect(self._on_selection_changed)
+
+        # Live preview follows content, formatting and scroll changes.
+        te = self.text_window.text_edit
+        te.document().contentsChanged.connect(self._schedule_preview_update)
+        te.horizontalScrollBar().valueChanged.connect(lambda *_: self._schedule_preview_update())
+        te.verticalScrollBar().valueChanged.connect(lambda *_: self._schedule_preview_update())
 
     # ── FONT ──────────────────────────────────────────────────
 
@@ -1182,6 +1325,11 @@ class MainWindow(QMainWindow):
         else:
             c = self.cfg["png_bg"]
             self.text_window.text_edit.setStyleSheet(f"background-color: {c.name()};")
+        # The preview button only makes sense while exporting transparency.
+        preview_enabled = self.bg_transparent.isChecked()
+        self.btn_anteprima.setEnabled(preview_enabled)
+        if not preview_enabled:
+            self._close_preview()
         self._schedule_ruler_update()
 
     def _pick_png_bg(self):
@@ -1298,6 +1446,9 @@ class MainWindow(QMainWindow):
         else:
             self.bg_transparent.setChecked(True)
             self.text_window.text_edit.setStyleSheet("background-color: white;")
+        # Sync the preview button with the loaded background mode (no signal is
+        # emitted when the radio button was already in the required state).
+        self._toggle_bg_mode()
 
         self._in_format_change = False
 
@@ -1382,6 +1533,8 @@ class MainWindow(QMainWindow):
             return
         self.text_window.h_ruler.set_measured_size(w)
         self.text_window.v_ruler.set_measured_size(h)
+        # Geometry/padding/background changes also affect the preview size.
+        self._schedule_preview_update()
 
     def _compute_png_size(self):
         """Returns the (width, height) in px of the PNG that will be exported.
@@ -1396,6 +1549,77 @@ class MainWindow(QMainWindow):
         w = te.width() - 2 * fw + 2 + 2 * pad_x
         h = te.height() - 2 * fw + 2 + 2 * pad_y
         return (w, h)
+
+    # ── LIVE TRANSPARENT PREVIEW ──────────────────────────────
+
+    def _schedule_preview_update(self):
+        """Debounced refresh; no-op when the preview window is not open."""
+        if self._preview_window is not None and self._preview_window.isVisible():
+            self._preview_timer.start()
+
+    def _toggle_preview(self, checked):
+        if not checked:
+            self._close_preview()
+            return
+        if not self.bg_transparent.isChecked():
+            self.btn_anteprima.blockSignals(True)
+            self.btn_anteprima.setChecked(False)
+            self.btn_anteprima.blockSignals(False)
+            return
+
+        if self._preview_window is None:
+            self._preview_window = TransparentPreview(on_closed=self._on_preview_closed)
+        try:
+            img = self._render_transparent()
+        except Exception as e:
+            self._close_preview()
+            QMessageBox.critical(
+                self, _s.tr("errore"), _s.tr("impossibile_salvare") + f"\n{e}"
+            )
+            return
+
+        self._preview_window.set_image(img)
+        if not self._preview_window.isVisible():
+            if self._preview_pos is None:
+                self._preview_pos = self.text_window.frameGeometry().topLeft() + QPoint(40, 40)
+            self._preview_window.move(self._preview_pos)
+            self._preview_window.show()
+        self._preview_window.raise_()
+        self._preview_window.activateWindow()
+        self._preview_window.setFocus()
+
+    def _refresh_preview(self):
+        """Re-renders the preview using the same QImage used by PNG export."""
+        if self._preview_window is None or not self._preview_window.isVisible():
+            return
+        if not self.bg_transparent.isChecked():
+            self._close_preview()
+            return
+        try:
+            img = self._render_transparent()
+        except Exception:
+            return
+        self._preview_window.set_image(img)
+
+    def _close_preview(self):
+        if self._preview_window is not None:
+            self._preview_window.close()
+        self._on_preview_closed()
+
+    def _on_preview_closed(self):
+        """Called by TransparentPreview.closeEvent and by _close_preview."""
+        self._preview_timer.stop()
+        w = self._preview_window
+        if w is not None:
+            try:
+                self._preview_pos = w.pos()
+            except RuntimeError:
+                pass
+            self._preview_window = None
+        if self.btn_anteprima.isChecked():
+            self.btn_anteprima.blockSignals(True)
+            self.btn_anteprima.setChecked(False)
+            self.btn_anteprima.blockSignals(False)
 
     # ── EXPORT ────────────────────────────────────────────────
 
