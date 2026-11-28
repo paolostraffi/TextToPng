@@ -34,8 +34,6 @@ A simple Python GUI application (PyQt6) designed to quickly turn styled text int
 
 - PyQt6 \>= 6.5
 
-- Pillow \>= 10.0
-
 ## Requirements Installation
 
 ```

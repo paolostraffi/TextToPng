@@ -34,8 +34,6 @@ Una semplice applicazione python con interfaccia grafica PyQt6 che permette di s
 
 - PyQt6 \>= 6.5
 
-- Pillow \>= 10.0
-
 ## Installazione delle dipendenze
 
 ```
